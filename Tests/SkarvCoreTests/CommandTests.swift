@@ -11,6 +11,6 @@ struct CommandTests {
 
     @Test func anUnknownCommandNamesTheValidOnes() {
         let error = #expect(throws: Command.Unknown.self) { try Command(words: ["fly", "away"]) }
-        #expect(error?.description == "unknown command \"fly away\". Valid commands: status")
+        #expect(error?.description == "unknown command \"fly away\". Valid commands: status, config check")
     }
 }
