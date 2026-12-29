@@ -26,6 +26,13 @@ final class Tiler {
     private var lastCheck = -Double.infinity
     private var showing: Set<SpaceID> = []
     private var lastSwitch = -Double.infinity
+    /// Sizes that apps refused to go below. They are forgotten between resizes, because they can change, for
+    /// example when a sidebar is hidden.
+    private var minimums: [WindowID: Size] = [:]
+    private var lastResize = -Double.infinity
+    /// Windows that got more space since the last resize. Once is enough, or two windows could take turns.
+    private var grown: Set<WindowID> = []
+    private static let resizeTime = 2.0
     private static let settleTime = 0.3
     private static let tabChangeTime = 0.05
 
@@ -35,6 +42,7 @@ final class Tiler {
         floating = config.floating
         layout = Layout(gap: config.gap, padding: config.padding)
         tracker.onClosed = { [weak self] in self?.closed($0) }
+        tracker.onRefused = { [weak self] in self?.refused($0, place: $1, chosen: $2) }
     }
 
     func update() {
@@ -152,6 +160,47 @@ final class Tiler {
         guard let (window, target) = neighbor(direction), let displays = PrivateMacOS.displaySpaces(),
             layout.warp(window, direction, to: target, screens: Self.screens(displays))
         else { return }
+        update()
+    }
+
+    func resize(_ direction: Direction, by points: Double) {
+        tracker.compareNow()
+        guard state == .arranging, let window = focused, places[window] != nil, let displays = PrivateMacOS.displaySpaces()
+        else { return }
+        startResize()
+        layout.resize(window, direction, by: points, minimums: minimums, screens: Self.screens(displays))
+        update()
+    }
+
+    func balance() {
+        tracker.compareNow()
+        guard state == .arranging, let window = focused, let displays = PrivateMacOS.displaySpaces() else { return }
+        startResize()
+        layout.balance(desktops: PrivateMacOS.spaces(of: window), minimums: minimums, screens: Self.screens(displays))
+        update()
+    }
+
+    private func startResize() {
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastResize > Self.resizeTime { minimums = [:] }
+        lastResize = now
+        grown = []
+    }
+
+    /// An app kept its window larger than its place, so the edge that was moved goes back.
+    private func refused(_ window: WindowID, place: Rect, chosen: Rect) {
+        guard state == .arranging, ProcessInfo.processInfo.systemUptime - lastResize <= Self.resizeTime else { return }
+        let extra = (width: chosen.width - place.width, height: chosen.height - place.height)
+        guard extra.width >= 1 || extra.height >= 1 else { return }
+        // Terminals round to whole characters. That small difference is no limit.
+        var minimum = minimums[window] ?? Size(width: 0, height: 0)
+        if extra.width > 30 { minimum.width = chosen.width }
+        if extra.height > 30 { minimum.height = chosen.height }
+        minimums[window] = minimum
+        // A newer place is on its way, and gets its own answer.
+        guard places[window] == place, grown.insert(window).inserted, let displays = PrivateMacOS.displaySpaces() else { return }
+        layout.grow(
+            window, to: Size(width: chosen.width, height: chosen.height), minimums: minimums, screens: Self.screens(displays))
         update()
     }
 

@@ -11,6 +11,8 @@ final class AppConnection: Thread, @unchecked Sendable {
         /// An answer to `askIfClosed`. Nothing is reported if the window is only minimized or hidden.
         case closed(WindowID)
         case failed(Set<WindowID>, ControlFailure)
+        /// The app chose another frame than the place it was given.
+        case refused(WindowID, place: Rect, chosen: Rect)
     }
 
     private struct Shared {
@@ -185,16 +187,17 @@ final class AppConnection: Thread, @unchecked Sendable {
         // One at a time, so that a newer place that arrives in between is used right away.
         while let (id, place) = shared.withLock({ $0.isStopped ? nil : $0.places.first }) {
             switch setFrame(place, of: id) {
-            case .success: break
-            case .cannotComplete:
+            case .success(let chosen):
+                if let chosen { report(.refused(id, place: place, chosen: chosen)) }
+            case .failure(let error) where error.code == .cannotComplete:
                 // The app is busy. The place stays, unless it is replaced or cancelled.
                 mustTryAgain = true
                 return
-            case .invalidUIElement:
+            case .failure(let error) where error.code == .invalidUIElement:
                 elements[id] = nil
                 report(.lostControl(id))
-            case let error:
-                SkarvApp.log.error("Window \(id) can't be placed: Accessibility error \(error.rawValue)")
+            case .failure(let error):
+                SkarvApp.log.error("Window \(id) can't be placed: Accessibility error \(error.code.rawValue)")
             }
             shared.withLock { if $0.places[id] == place { $0.places[id] = nil } }
         }
@@ -202,18 +205,18 @@ final class AppConnection: Thread, @unchecked Sendable {
 
     /// Asks the app for the window once more if its element is missing or out of date. The window would
     /// otherwise lose its place in the layout. Gives `invalidUIElement` if the app doesn't name it.
-    private func setFrame(_ place: Rect, of id: WindowID) -> AXError {
+    private func setFrame(_ place: Rect, of id: WindowID) -> Result<Rect?, AccessibilityError> {
         if let window = elements[id] {
-            let error = window.setFrame(place)
-            guard error == .invalidUIElement else { return error }
+            let result = window.setFrame(place)
+            guard case .failure(let error) = result, error.code == .invalidUIElement else { return result }
         }
         switch readWindows() {
         case .success(let found):
-            guard let window = found[id] else { return .invalidUIElement }
+            guard let window = found[id] else { return .failure(AccessibilityError(code: .invalidUIElement)) }
             elements[id] = window
             return window.setFrame(place)
         case .failure(let error):
-            return error.code
+            return .failure(error)
         }
     }
 

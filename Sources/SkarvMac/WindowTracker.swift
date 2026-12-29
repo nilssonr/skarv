@@ -16,6 +16,7 @@ final class WindowTracker {
     /// Called after every comparison, and when skarv gained control of windows.
     var onUpdate: () -> Void = {}
     var onClosed: (WindowID) -> Void = { _ in }
+    var onRefused: (WindowID, _ place: Rect, _ chosen: Rect) -> Void = { _, _, _ in }
 
     func start() {
         guard timer == nil else { return }
@@ -119,6 +120,8 @@ final class WindowTracker {
             table.lostControl(of: window)
         case .failed(let windows, let failure):
             table.failed(windows, failure)
+        case .refused(let window, let place, let chosen):
+            onRefused(window, place, chosen)
         }
     }
 }

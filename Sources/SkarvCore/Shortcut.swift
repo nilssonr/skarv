@@ -98,19 +98,35 @@ public enum Action: Equatable, Sendable {
     case focus(Direction)
     /// Moves the window beside its neighbor in this direction.
     case warp(Direction)
+    /// Moves an edge of the window this many points.
+    case resize(Direction, by: Double)
+    /// Gives all windows on the desktop the same space.
+    case balance
+
+    /// True if holding the shortcut does it again and again.
+    public var repeats: Bool {
+        if case .resize = self { true } else { false }
+    }
 
     /// Reads actions that are written as words, such as `focus west`.
     init?(words text: String) {
         let words = text.split(separator: " ")
-        guard words.count == 2, let direction = Direction(rawValue: String(words[1])) else { return nil }
-        switch words[0] {
-        case "focus": self = .focus(direction)
-        case "warp": self = .warp(direction)
+        if words == ["balance"] {
+            self = .balance
+            return
+        }
+        guard words.count >= 2, let direction = Direction(rawValue: String(words[1])) else { return nil }
+        switch (words[0], words.count) {
+        case ("focus", 2): self = .focus(direction)
+        case ("warp", 2): self = .warp(direction)
+        case ("resize", 3):
+            guard let points = Int(words[2]), (1...10_000).contains(points) else { return nil }
+            self = .resize(direction, by: Double(points))
         default: return nil
         }
     }
 
-    static let examples = "\"focus west\", \"warp west\" (or south, north, east) or { open = \"Terminal\" }"
+    static let examples = "\"focus west\", \"warp west\", \"resize west 50\" (or south, north, east), \"balance\" or { open = \"Terminal\" }"
 }
 
 /// One line under `[shortcuts]`.

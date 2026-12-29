@@ -17,6 +17,9 @@ padding = 4
 # "focus" goes to the nearest window in a direction, and "warp" moves the window there. The directions are west,
 # south, north and east.
 #
+# "resize" moves an edge of the window by a number of points, and goes on while you hold the keys. "balance" gives all
+# windows on the desktop the same space.
+#
 # [shortcuts]
 # "cmd+alt+return" = { open = "Terminal", new = true }
 # "alt+h" = "focus west"
@@ -27,6 +30,11 @@ padding = 4
 # "alt+shift+j" = "warp south"
 # "alt+shift+k" = "warp north"
 # "alt+shift+l" = "warp east"
+# "lctrl+alt+h" = "resize west 50"
+# "lctrl+alt+j" = "resize south 50"
+# "lctrl+alt+k" = "resize north 50"
+# "lctrl+alt+l" = "resize east 50"
+# "lctrl+alt+e" = "balance"
 
 # Windows of these apps are never arranged. Use the name of the app or its bundle identifier, and one
 # [[float]] for every app. System Settings always floats.
