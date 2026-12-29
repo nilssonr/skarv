@@ -25,9 +25,11 @@ struct ConfigTests {
                 [shortcuts]
                 "cmd+alt+return" = { open = "Ghostty", new = true }
                 "lctrl+alt+t" = { open = "com.apple.Terminal" }
+                "alt+h" = "focus west"
+                "alt+shift+l" = "warp east"
                 """)
-        #expect(config.shortcuts.map(\.action) == [.open(app: "Ghostty", new: true), .open(app: "com.apple.Terminal", new: false)])
-        #expect(config.shortcuts.map(\.line) == [2, 3])
+        #expect(config.shortcuts.map(\.action) == [.open(app: "Ghostty", new: true), .open(app: "com.apple.Terminal", new: false), .focus(.west), .warp(.east)])
+        #expect(config.shortcuts.map(\.line) == [2, 3, 4, 5])
         #expect(config.shortcuts[1].shortcut.controlSide == .left)
     }
 
@@ -48,7 +50,7 @@ struct ConfigTests {
             "[shortcuts]\n\"lctrl+alt+h\" = { open = \"X\" }\n\"alt+ctrl+h\" = { open = \"Y\" }", 3,
             "\"alt+ctrl+h\" is the same shortcut as \"lctrl+alt+h\" on line 2"
         ),
-        ("[shortcuts]\n\"alt+h\" = \"fly\"", 2, "\"alt+h\" needs an action, such as { open = \"Terminal\" }"),
+        ("[shortcuts]\n\"alt+h\" = \"fly\"", 2, "\"alt+h\" needs an action: \(Action.examples)"),
         ("[shortcuts]\n\"alt+h\" = { new = true }", 2, "\"alt+h\" needs \"open\", with a name or bundle identifier"),
         ("[shortcuts]\n\"alt+h\" = { open = \"X\", new = 1 }", 2, "\"new\" must be true or false"),
         (

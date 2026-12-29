@@ -16,6 +16,8 @@ final class AppConnection: Thread, @unchecked Sendable {
         var request: Request?
         /// Where windows should go. A newer place for a window replaces one that wasn't used yet.
         var places: [WindowID: Rect] = [:]
+        /// The window that should get focus. Only the last one matters.
+        var focus: WindowID?
         var runLoop: CFRunLoop?
         var isStopped = false
     }
@@ -61,6 +63,16 @@ final class AppConnection: Thread, @unchecked Sendable {
         wake()
     }
 
+    func focus(_ window: WindowID) {
+        shared.withLock { $0.focus = window }
+        wake()
+    }
+
+    /// Focus moved to another app, so an older request must not take it back later.
+    func cancelFocus() {
+        shared.withLock { $0.focus = nil }
+    }
+
     /// Forgets places that weren't used yet, for example because the app is busy.
     func cancelPlaces() {
         shared.withLock { $0.places = [:] }
@@ -98,8 +110,24 @@ final class AppConnection: Thread, @unchecked Sendable {
     }
 
     private func work() {
+        focusWindow()
         handleRequest()
         placeWindows()
+    }
+
+    private func focusWindow() {
+        guard let id = shared.withLock({ $0.focus.take() }) else { return }
+        if elements[id] == nil, case .success(let found) = readWindows() { elements[id] = found[id] }
+        guard let window = elements[id] else { return SkarvApp.log.error("Window \(id) can't get focus: its app doesn't name it") }
+        // The window first, so that the app comes to the front with the right one.
+        let errors = [
+            AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue),
+            AXUIElementPerformAction(window, kAXRaiseAction as CFString),
+            AXUIElementSetAttributeValue(element, kAXFrontmostAttribute as CFString, kCFBooleanTrue),
+        ].filter { $0 != .success }
+        if !errors.isEmpty {
+            SkarvApp.log.error("Window \(id) didn't take focus: Accessibility errors \(errors.map(\.rawValue), privacy: .public)")
+        }
     }
 
     private func placeWindows() {

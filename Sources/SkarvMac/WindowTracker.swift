@@ -63,6 +63,17 @@ final class WindowTracker {
         }
     }
 
+    func focus(_ window: WindowID) {
+        guard let app = table.listed[window]?.app else { return }
+        for (other, connection) in connections where other != app { connection.cancelFocus() }
+        connections[app]?.focus(window)
+    }
+
+    /// Reads the window list now, before an action that depends on it.
+    func compareNow() {
+        if timer != nil { compare() }
+    }
+
     /// Compares once more, sooner than the timer would.
     func compare(after delay: Double) {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in

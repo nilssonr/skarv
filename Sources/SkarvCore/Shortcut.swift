@@ -95,6 +95,22 @@ public struct Shortcut: Hashable, Sendable {
 public enum Action: Equatable, Sendable {
     /// Brings an app to the front, or starts it. `new` starts another copy even if it is running.
     case open(app: String, new: Bool)
+    case focus(Direction)
+    /// Moves the window beside its neighbor in this direction.
+    case warp(Direction)
+
+    /// Reads actions that are written as words, such as `focus west`.
+    init?(words text: String) {
+        let words = text.split(separator: " ")
+        guard words.count == 2, let direction = Direction(rawValue: String(words[1])) else { return nil }
+        switch words[0] {
+        case "focus": self = .focus(direction)
+        case "warp": self = .warp(direction)
+        default: return nil
+        }
+    }
+
+    static let examples = "\"focus west\", \"warp west\" (or south, north, east) or { open = \"Terminal\" }"
 }
 
 /// One line under `[shortcuts]`.

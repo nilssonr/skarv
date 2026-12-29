@@ -89,6 +89,36 @@ final class Tiler {
         return mustWait
     }
 
+    // MARK: Actions
+
+    /// The front window of the app that has the keyboard.
+    private var focused: WindowID? {
+        guard let app = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
+        return tracker.table.controlledOnScreen.first { $0.app == app }?.id
+    }
+
+    func focus(_ direction: Direction) {
+        guard let target = neighbor(direction)?.target else { return }
+        tracker.focus(target)
+    }
+
+    func warp(_ direction: Direction) {
+        guard let (window, target) = neighbor(direction), let displays = PrivateMacOS.displaySpaces(),
+            layout.warp(window, direction, to: target, screens: Self.screens(displays))
+        else { return }
+        update()
+    }
+
+    private func neighbor(_ direction: Direction) -> (window: WindowID, target: WindowID)? {
+        tracker.compareNow()
+        guard state == .arranging, let window = focused else { return nil }
+        // Windows that float can be left with the shortcuts too, so this uses the real positions.
+        var frames = places
+        if frames[window] == nil { frames[window] = tracker.table.listed[window]?.frame }
+        let recent = tracker.table.controlledOnScreen.map(\.id)
+        return direction.neighbor(of: window, in: frames, recent: recent).map { (window, $0) }
+    }
+
     private func isFloating(_ window: ListedWindow) -> Bool {
         // An app that macOS doesn't know yet is looked up again next time. Some programs have no identifier.
         if bundles[window.app] == nil, let app = NSRunningApplication(processIdentifier: window.app) {

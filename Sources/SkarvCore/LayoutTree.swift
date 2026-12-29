@@ -44,6 +44,26 @@ public struct LayoutTree: Equatable, Sendable {
         }
     }
 
+    /// Takes a window out of its place and puts it beside the target, by splitting the target's place. It
+    /// arrives on the side that matches the direction, or keeps to the half that is nearest to where it was.
+    public mutating func warp(_ window: WindowID, _ direction: Direction, to target: WindowID, in area: Rect, gap: Double) {
+        guard window != target, let old = frames(in: area, gap: gap)[window], windows.contains(target) else { return }
+        remove(window)
+        let place = frames(in: area, gap: gap)[target]!
+        let split = SplitDirection(for: place)
+        let isFirst =
+            if split == direction.split {
+                direction.isBackward
+            } else if split == .sideBySide {
+                old.center.x < place.center.x
+            } else {
+                old.center.y < place.center.y
+            }
+        root = root!.replacing(target) {
+            .split(split, ratio: 0.5, first: .window(isFirst ? window : target), second: .window(isFirst ? target : window))
+        }
+    }
+
     /// Gives the place of one window to another.
     public mutating func replace(_ window: WindowID, with new: WindowID) {
         root = root?.replacing(window) { .window(new) }
