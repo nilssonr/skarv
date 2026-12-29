@@ -42,7 +42,10 @@ final class WindowDrag {
         current = drag
         defer { end() }
         PrivateMacOS.startDrag(of: window)
-        if !shortcut.isEnabled { PrivateMacOS.DesktopShortcut.set(shortcut.id, enabled: true) }
+        // Without the shortcut, the keys would go to the app in front.
+        guard shortcut.isEnabled || PrivateMacOS.DesktopShortcut.set(shortcut.id, enabled: true) else {
+            return "macOS didn't let skarv turn on the shortcut for desktop \(number)"
+        }
         guard shortcut.press() else { return "macOS didn't let skarv press the shortcut for desktop \(number)" }
 
         let start = ContinuousClock.now

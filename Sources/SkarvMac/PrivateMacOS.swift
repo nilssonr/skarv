@@ -67,11 +67,14 @@ enum PrivateMacOS {
             self.modifiers = CGEventFlags(rawValue: UInt64(modifiers))
         }
 
-        static func set(_ id: Int32, enabled: Bool) {
+        /// Gives false if macOS refused.
+        @discardableResult
+        static func set(_ id: Int32, enabled: Bool) -> Bool {
             let error = CGSSetSymbolicHotKeyEnabled(id, enabled)
             if error != .success {
                 SkarvApp.log.error("macOS shortcut \(id) can't be turned \(enabled ? "on" : "off", privacy: .public): error \(error.rawValue)")
             }
+            return error == .success
         }
 
         func press() -> Bool {
