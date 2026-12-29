@@ -80,6 +80,14 @@ struct ResizingTests {
         #expect(again == tree)
     }
 
+    /// The window was wider than its ratio because of a minimum that is forgotten now.
+    @Test func anEdgeMovesFromWhereItIsOnScreen() {
+        var tree = row()
+        let current = SizeLimits(gap: 4, minimums: [1: Size(width: 800, height: 0)])
+        tree.resize(1, .east, by: 50, in: area, limits: limits, current: current)
+        #expect(frames(tree)[1]!.width == 850)
+    }
+
     // MARK: Minimums
 
     private func widths(_ tree: LayoutTree, _ minimums: [WindowID: Double]) -> [WindowID: Double] {
@@ -106,6 +114,13 @@ struct ResizingTests {
         tree.insert(1, beside: nil, in: area, gap: 4)
         tree.insert(2, beside: 1, in: area, gap: 4, minimums: [1: Size(width: 600, height: 350), 2: Size(width: 600, height: 350)])
         #expect(tree.frames(in: area, gap: 4)[2] == Rect(x: 0, y: 502, width: 1100, height: 498))
+    }
+
+    @Test func windowsThatArriveTogetherAreSplitInTheDirectionWhereTheyFit() {
+        let area = Rect(x: 0, y: 0, width: 1100, height: 1000)
+        let minimums = [1: Size(width: 600, height: 350), 2: Size(width: 600, height: 350)] as [WindowID: Size]
+        let tree = LayoutTree([1, 2], in: area, gap: 4, minimums: minimums)
+        #expect(tree.frames(in: area, gap: 4, minimums: minimums)[2] == Rect(x: 0, y: 502, width: 1100, height: 498))
     }
 
     @Test func aLargerFrameStaysInTheArea() {

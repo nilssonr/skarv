@@ -11,8 +11,8 @@ public struct LayoutTree: Equatable, Sendable {
     public init() {}
 
     /// Gives windows that arrive together about equally large places, in the same order.
-    public init(_ windows: [WindowID], in area: Rect, gap: Double) {
-        root = Node(windows[...], in: area, gap: gap)
+    public init(_ windows: [WindowID], in area: Rect, gap: Double, minimums: [WindowID: Size] = [:]) {
+        root = Node(windows[...], in: area, limits: SizeLimits(gap: gap, minimums: minimums))
     }
 
     /// From left to right and top to bottom, as far as the splits go.
@@ -83,18 +83,31 @@ public struct LayoutTree: Equatable, Sendable {
 }
 
 extension LayoutTree.Node {
-    init?(_ windows: ArraySlice<WindowID>, in area: Rect, gap: Double) {
+    init?(_ windows: ArraySlice<WindowID>, in area: Rect, limits: SizeLimits) {
         guard let window = windows.first else { return nil }
         guard windows.count > 1 else {
             self = .window(window)
             return
         }
-        let direction = SplitDirection(for: area)
-        let parts = area.split(direction, gap: gap)
         let half = windows.count / 2
-        self = .split(
-            direction, ratio: 0.5, first: Self(windows.prefix(half), in: parts.first, gap: gap)!,
-            second: Self(windows.dropFirst(half), in: parts.second, gap: gap)!)
+        func split(_ direction: SplitDirection) -> Self {
+            let parts = area.split(direction, gap: limits.gap)
+            return .split(
+                direction, ratio: 0.5, first: Self(windows.prefix(half), in: parts.first, limits: limits)!,
+                second: Self(windows.dropFirst(half), in: parts.second, limits: limits)!)
+        }
+        func fits(_ node: Self) -> Bool {
+            [SplitDirection.sideBySide, .topAndBottom].allSatisfy { node.needed($0, limits: limits) <= area.length($0) }
+        }
+        let direction = SplitDirection(for: area)
+        let usual = split(direction)
+        if fits(usual) {
+            self = usual
+            return
+        }
+        // Splits the other way if the windows only fit like that.
+        let other = split(direction == .sideBySide ? .topAndBottom : .sideBySide)
+        self = fits(other) ? other : usual
     }
 
     var windows: [WindowID] {

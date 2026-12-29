@@ -29,10 +29,14 @@ struct SizeLimits {
 
 extension LayoutTree {
     /// Moves an edge of the window. This is the edge it shares with the other side of the closest split, so for the
-    /// last window in a row it is the edge before it. The edge stops where a window would get too small.
-    mutating func resize(_ window: WindowID, _ direction: Direction, by points: Double, in area: Rect, limits: SizeLimits) {
+    /// last window in a row it is the edge before it. The edge stops where a window would get too small. `current` are the
+    /// limits that gave the places on screen, if those were others.
+    mutating func resize(
+        _ window: WindowID, _ direction: Direction, by points: Double, in area: Rect, limits: SizeLimits, current: SizeLimits? = nil
+    ) {
         let change = direction.isBackward ? -points : points
-        root = root?.movingEdge(of: window, direction.split, by: change, in: area, limits: limits) ?? root
+        root = root?.movingEdge(
+            of: window, direction.split, by: change, in: area, limits: limits, current: current ?? limits) ?? root
     }
 
     /// Gives every window an equally large place. Windows that need more still get that.
@@ -72,14 +76,15 @@ extension LayoutTree.Node {
 
     /// Gives nil if no split in this direction has the window.
     fileprivate func movingEdge(
-        of window: WindowID, _ direction: SplitDirection, by change: Double, in area: Rect, limits: SizeLimits
+        of window: WindowID, _ direction: SplitDirection, by change: Double, in area: Rect, limits: SizeLimits, current: SizeLimits
     ) -> Self? {
         guard case .split(let own, let ratio, let first, let second) = self else { return nil }
         let isFirst = first.windows.contains(window)
         guard isFirst || second.windows.contains(window) else { return nil }
-        let parts = Self.divide(area, own, ratio: ratio, first, second, limits: limits)
+        let parts = Self.divide(area, own, ratio: ratio, first, second, limits: current)
         let inner = (isFirst ? first : second)
-            .movingEdge(of: window, direction, by: change, in: isFirst ? parts.first : parts.second, limits: limits)
+            .movingEdge(
+                of: window, direction, by: change, in: isFirst ? parts.first : parts.second, limits: limits, current: current)
         if let inner { return .split(own, ratio: ratio, first: isFirst ? inner : first, second: isFirst ? second : inner) }
 
         guard own == direction else { return nil }

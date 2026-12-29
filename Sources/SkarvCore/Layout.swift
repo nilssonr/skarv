@@ -26,6 +26,8 @@ public struct Layout: Sendable {
     private(set) var trees: [Place: LayoutTree] = [:]
     /// The windows of the last update, and those on other desktops as they were when they last showed.
     private var last: [ListedWindow] = []
+    /// The tabs that took over a place in the last update, each with the tab that had it before.
+    public private(set) var tabsBefore: [WindowID: WindowID] = [:]
     /// Windows that fill their desktop for now. Their place in the tree stays.
     private var zoomed: Set<WindowID> = []
     /// The trees as they were just before a window left that still exists, for example to go full screen.
@@ -93,12 +95,15 @@ public struct Layout: Sendable {
         return false
     }
 
-    /// Moves an edge of a window that is showing.
+    /// Moves an edge of a window that is showing. `current` are the minimums that gave the places on screen, if those were
+    /// others. The edge moves from where it is on screen.
     public mutating func resize(
-        _ window: WindowID, _ direction: Direction, by points: Double, screens: [Screen]
+        _ window: WindowID, _ direction: Direction, by points: Double, current: [WindowID: Size]? = nil, screens: [Screen]
     ) {
         guard let (place, area) = showing(window, screens) else { return }
-        trees[place]!.resize(window, direction, by: points, in: area, limits: SizeLimits(gap: gap, minimums: minimums))
+        trees[place]!.resize(
+            window, direction, by: points, in: area, limits: SizeLimits(gap: gap, minimums: minimums),
+            current: SizeLimits(gap: gap, minimums: current ?? minimums))
     }
 
     private func showing(_ window: WindowID, _ screens: [Screen]) -> (Place, area: Rect)? {
@@ -133,12 +138,18 @@ public struct Layout: Sendable {
         trees = trees.filter { place, _ in screens.contains { $0.id == place.screen } }
 
         // Another tab of the same window has its own number, but it is where the one before was.
+        tabsBefore = [:]
         for old in last where !present.contains(old.id) {
             let arrived = windows.first { window in
                 window.isAnotherTab(of: old) && !trees.values.contains { $0.windows.contains(window.id) }
             }
             guard let arrived else { continue }
-            for place in showing { trees[place]?.replace(old.id, with: arrived.id) }
+            for place in showing where trees[place]?.windows.contains(old.id) == true {
+                trees[place]!.replace(old.id, with: arrived.id)
+                tabsBefore[arrived.id] = old.id
+                // It is in the same window, so it needs the same space.
+                if let size = minimums[old.id] { minimums[arrived.id] = size.union(minimums[arrived.id] ?? size) }
+            }
             if zoomed.remove(old.id) != nil { zoomed.insert(arrived.id) }
             tabChanged(from: old.id, to: arrived.id)
         }
@@ -192,7 +203,7 @@ public struct Layout: Sendable {
                     neighbor = id
                 }
             } else {
-                tree = LayoutTree(arrived, in: area, gap: gap)
+                tree = LayoutTree(arrived, in: area, gap: gap, minimums: minimums)
             }
             trees[place] = tree
             frames.merge(tree.frames(in: area, gap: gap, minimums: minimums)) { first, _ in first }

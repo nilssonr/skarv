@@ -43,11 +43,14 @@ final class Tiler {
     private var refusals: [WindowID: Size] = [:]
     /// Larger frames that apps chose, until it is clear that they stay. A starting app can just be slow.
     private var unconfirmed: [WindowID: (place: Rect, chosen: Rect, since: Double)] = [:]
-    /// Small differences, for example because a terminal rounds to whole characters.
-    private var roundings: [WindowID: Size] = [:]
+    /// Refusals that were accepted at once during a resize. A slow app can be mistaken for one that refuses, so they are
+    /// asked again at the next resize.
+    private var hasty: Set<WindowID> = []
     private var lastResize = -Double.infinity
     private static let resizeTime = 2.0
     private static let confirmTime = 0.25
+    /// Smaller differences are no limit. A terminal rounds to whole characters, for example.
+    private static let smallestRefusal = 30.0
     /// A move that waits until the app says which of its windows are open.
     private var waitingMove: (id: UUID, window: ListedWindow, desktop: Int, done: (String?) -> Void)?
     private static let answerTime = 0.5
@@ -104,9 +107,19 @@ final class Tiler {
         // A full screen window comes back to its desktop, so it hasn't moved to another one.
         let fullScreen = displays.reduce(into: Set<SpaceID>()) { $0.formUnion($1.fullScreen) }
         let desktops = spaces.mapValues { $0.subtracting(fullScreen) }
+        // Also has those of a tab that was just closed.
+        let oldRefusals = refusals
         confirmRefusals()
-        layout.minimums = minimums(of: windows)
+        // A tab that was replaced isn't in `windows`, but the layout still needs its size for the new one.
+        let shown = Set(windows.map(\.id))
+        layout.minimums = layout.minimums.filter { !shown.contains($0.key) && layout.windows.contains($0.key) }
+            .merging(minimums(of: windows)) { _, new in new }
         let new = layout.update(screens: screens, windows: windows, spaces: desktops)
+        for (tab, before) in layout.tabsBefore where refusals[tab] == nil {
+            refusals[tab] = oldRefusals[before]
+            if hasty.contains(before) { hasty.insert(tab) }
+        }
+        hasty.formIntersection(refusals.keys)
         let newTargets = layout.frames(for: new, screens: screens)
         followFocus(showing: Set(screens.compactMap(\.desktop)))
         // A window can turn out to be a dialog after it got a place, also when its desktop no longer shows. It
@@ -205,11 +218,14 @@ final class Tiler {
         else { return }
         let now = ProcessInfo.processInfo.systemUptime
         // What the app allows can have changed, for example because a sidebar was hidden. It is asked again.
-        if now - lastResize > Self.resizeTime { refusals[window] = nil }
+        if now - lastResize > Self.resizeTime {
+            for id in hasty.union([window]) { refusals[id] = nil }
+            hasty = []
+        }
         lastResize = now
-        roundings = [:]
+        let current = layout.minimums
         layout.minimums = minimums(of: Array(tracker.table.listed.values))
-        layout.resize(window, direction, by: points, screens: Self.screens(displays))
+        layout.resize(window, direction, by: points, current: current, screens: Self.screens(displays))
         update()
     }
 
@@ -373,7 +389,7 @@ final class Tiler {
         var result: [WindowID: Size] = [:]
         for window in windows {
             let sizes = [
-                config.minimums.minimum(name: window.appName, bundle: bundle(of: window)), refusals[window.id], roundings[window.id],
+                config.minimums.minimum(name: window.appName, bundle: bundle(of: window)), refusals[window.id],
             ].compactMap(\.self)
             if let first = sizes.first { result[window.id] = sizes.dropFirst().reduce(first) { $0.union($1) } }
         }
@@ -385,7 +401,10 @@ final class Tiler {
         guard state == .arranging, chosen.width - place.width >= 1 || chosen.height - place.height >= 1 else { return }
         let now = ProcessInfo.processInfo.systemUptime
         // While the user resizes, windows are not new, and edges should stop right away.
-        if now - lastResize <= Self.resizeTime, learn(window, place: place, chosen: chosen, onlyLarge: true) { return update() }
+        if now - lastResize <= Self.resizeTime, learn(window, place: place, chosen: chosen) {
+            hasty.insert(window)
+            return update()
+        }
         if targets[window] == place { unconfirmed[window] = (place, chosen, now) }
     }
 
@@ -393,7 +412,6 @@ final class Tiler {
     private func confirmRefusals() {
         let listed = tracker.table.listed
         refusals = refusals.filter { listed[$0.key] != nil }
-        roundings = roundings.filter { listed[$0.key] != nil }
         for (id, refusal) in unconfirmed {
             guard let window = listed[id], targets[id] == refusal.place else {
                 unconfirmed[id] = nil
@@ -402,22 +420,25 @@ final class Tiler {
             guard tracker.listedAt - refusal.since >= Self.confirmTime, window.isOnScreen else { continue }
             unconfirmed[id] = nil
             let (width, height) = (window.frame.width, window.frame.height)
-            guard abs(width - refusal.chosen.width) < 1, abs(height - refusal.chosen.height) < 1 else { continue }
-            _ = learn(id, place: refusal.place, chosen: refusal.chosen, onlyLarge: false)
+            guard abs(width - refusal.chosen.width) < 1, abs(height - refusal.chosen.height) < 1 else {
+                // It changed after the answer. If it is still too large, wait until that size stays.
+                if width - refusal.place.width > Self.smallestRefusal || height - refusal.place.height > Self.smallestRefusal {
+                    unconfirmed[id] = (refusal.place, window.frame, tracker.listedAt)
+                }
+                continue
+            }
+            _ = learn(id, place: refusal.place, chosen: refusal.chosen)
         }
     }
 
-    /// Remembers the width and height that are larger than the place. Gives false if there was nothing to remember.
-    private func learn(_ window: WindowID, place: Rect, chosen: Rect, onlyLarge: Bool) -> Bool {
-        let extra = Size(width: chosen.width - place.width, height: chosen.height - place.height)
-        func size(over limit: Double) -> Size {
-            Size(width: extra.width >= limit ? chosen.width : 0, height: extra.height >= limit ? chosen.height : 0)
-        }
-        let (large, small) = (size(over: 30), size(over: 1))
-        let isLarge = large.width > 0 || large.height > 0
-        if isLarge { refusals[window] = large.union(refusals[window] ?? large) }
-        if !onlyLarge { roundings[window] = small.union(roundings[window] ?? small) }
-        return isLarge || !onlyLarge
+    /// Remembers the width or height that is much larger than the place. Gives false if neither is.
+    private func learn(_ window: WindowID, place: Rect, chosen: Rect) -> Bool {
+        let size = Size(
+            width: chosen.width - place.width > Self.smallestRefusal ? chosen.width : 0,
+            height: chosen.height - place.height > Self.smallestRefusal ? chosen.height : 0)
+        guard size.width > 0 || size.height > 0 else { return false }
+        refusals[window] = size.union(refusals[window] ?? size)
+        return true
     }
 
     private func neighbor(_ direction: Direction) -> (window: WindowID, target: WindowID)? {

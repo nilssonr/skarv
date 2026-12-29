@@ -139,6 +139,23 @@ struct LayoutTests {
         #expect(update(screens: [left], windows: [window(1), window(2), window(3)]) == before)
     }
 
+    @Test mutating func anUpdateNamesTheTabThatWasReplaced() {
+        _ = update(screens: [left], windows: [window(1)])
+        _ = update(screens: [left], windows: [window(2)], spaces: [1: []])
+        #expect(layout.tabsBefore == [2: 1])
+        _ = update(screens: [left], windows: [window(2)], spaces: [1: []])
+        #expect(layout.tabsBefore.isEmpty)
+    }
+
+    @Test mutating func anotherTabNeedsTheSameSpace() {
+        layout.minimums = [1: Size(width: 1200, height: 0)]
+        let before = update(screens: [left], windows: [window(1, x: 10), window(2, x: 900)])
+        #expect(before[1]!.width == 1200)
+        let after = update(screens: [left], windows: [window(3, x: 10), window(2, x: 900)])
+        #expect(after == [3: before[1]!, 2: before[2]!])
+        #expect(layout.tabsBefore == [3: 1])
+    }
+
     @Test mutating func zoomFollowsTabsAndEndsWithTheWindow() {
         _ = update(screens: [left], windows: [window(1, x: 10), window(2, x: 900)])
         layout.toggleZoom(1)
