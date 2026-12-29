@@ -15,6 +15,9 @@ final class Tiler {
     private var layout = Layout()
     private var places: [WindowID: Rect] = [:]
     private var lastCheck = -Double.infinity
+    private var showing: Set<SpaceID> = []
+    private var lastSwitch = -Double.infinity
+    private static let settleTime = 0.3
 
     init(tracker: WindowTracker) {
         self.tracker = tracker
@@ -23,21 +26,51 @@ final class Tiler {
     func update() {
         checkForOthers()
         guard state == .arranging else { return }
+        guard let displays = PrivateMacOS.displaySpaces() else {
+            SkarvApp.log.error("macOS didn't tell which desktops are showing")
+            return
+        }
         let table = tracker.table
-        // Apps answer one by one. Wait for all of them at the start, so that their windows arrive together.
+        let screens = Self.screens(displays)
+        var spaces: [WindowID: Set<SpaceID>] = [:]
+        for window in table.listed.values where window.isOnScreen || layout.windows.contains(window.id) {
+            spaces[window.id] = PrivateMacOS.spaces(of: window.id)
+        }
+        guard isSettled(displays, onScreen: table.listed.values.filter(\.isOnScreen).map { spaces[$0.id]! }) else { return }
+
+        // Apps answer one by one. Wait for all of them on a new desktop, so that their windows arrive together.
         // A tab that is shown for the first time needs an answer too, before the tab it replaces is taken out.
-        let replaced = places.keys.compactMap { table.listed[$0] }.filter { !$0.isOnScreen }
+        let newDesktops = Set(screens.compactMap(\.desktop).filter { !layout.hasWindows(on: $0) })
+        let replaced = layout.windows.compactMap { table.listed[$0] }.filter { !$0.isOnScreen }
         let mustWait = table.uncontrolled.contains { window, failure in
-            failure == nil && (places.isEmpty || replaced.contains { window.isAnotherTab(of: $0) })
+            failure == nil && (!spaces[window.id]!.isDisjoint(with: newDesktops) || replaced.contains { window.isAnotherTab(of: $0) })
         }
         if mustWait { return }
         let windows = table.controlledOnScreen.filter { table.controlled[$0.id]?.canBeTiled == true }
-        let new = layout.update(screens: Self.screens(), windows: windows)
+        // A full screen window comes back to its desktop, so it hasn't moved to another one.
+        let fullScreen = displays.reduce(into: Set<SpaceID>()) { $0.formUnion($1.fullScreen) }
+        let desktops = spaces.mapValues { $0.subtracting(fullScreen) }
+        let new = layout.update(screens: screens, windows: windows, spaces: desktops)
         guard new != places else { return }
         // Also puts back windows that were moved by hand since the last change.
         let wrong = new.filter { id, place in places[id] != place || table.listed[id]?.frame.isClose(to: place) != true }
         places = new
         tracker.place(wrong)
+    }
+
+    /// While the desktop is changing, and in Mission Control, macOS also lists windows of other desktops, and
+    /// positions are wrong. A change right then would damage a layout.
+    private func isSettled(_ displays: [DisplaySpaces], onScreen: [Set<SpaceID>]) -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        let showing = Set(displays.map(\.current.id))
+        // System windows can be on spaces that no display lists. They say nothing about a switch.
+        let known = displays.reduce(into: Set<SpaceID>()) { $0.formUnion($1.all) }
+        let hasOthers = onScreen.contains { !$0.isDisjoint(with: known) && $0.isDisjoint(with: showing) }
+        if showing != self.showing || hasOthers {
+            self.showing = showing
+            lastSwitch = now
+        }
+        return now - lastSwitch >= Self.settleTime
     }
 
     private func checkForOthers() {
@@ -55,16 +88,25 @@ final class Tiler {
 
     /// The main screen comes first. Coordinates have their origin at the top left of the main screen, as in
     /// the Accessibility API, while AppKit counts from the bottom left.
-    private static func screens() -> [Screen] {
+    private static func screens(_ displays: [DisplaySpaces]) -> [Screen] {
         guard let main = NSScreen.screens.first else { return [] }
         return NSScreen.screens.compactMap { screen in
             guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? ScreenID else { return nil }
             func fromTopLeft(_ rect: CGRect) -> Rect {
                 Rect(x: rect.minX, y: main.frame.maxY - rect.maxY, width: rect.width, height: rect.height)
             }
-            return Screen(id: id, frame: fromTopLeft(screen.frame), area: fromTopLeft(screen.visibleFrame))
+            // One display in the list stands for all screens if they don't have separate spaces.
+            let current = (displays.first { $0.display == uuid(of: id) } ?? displays.first)?.current
+            return Screen(
+                id: id, frame: fromTopLeft(screen.frame), area: fromTopLeft(screen.visibleFrame),
+                desktop: current?.isDesktop == true ? current?.id : nil)
         }
     }
+}
+
+private func uuid(of screen: ScreenID) -> String? {
+    guard let uuid = CGDisplayCreateUUIDFromDisplayID(screen)?.takeRetainedValue() else { return nil }
+    return CFUUIDCreateString(nil, uuid) as String
 }
 
 enum OtherWindowManager {

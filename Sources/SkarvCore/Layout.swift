@@ -1,61 +1,107 @@
 public typealias ScreenID = UInt32
+public typealias SpaceID = UInt64
 
 public struct Screen: Equatable, Sendable {
     public var id: ScreenID
     public var frame: Rect
     /// The part that windows may use, without the menu bar and the Dock.
     public var area: Rect
+    /// The desktop that is showing, or nil while a full screen app is.
+    public var desktop: SpaceID?
 
-    public init(id: ScreenID, frame: Rect, area: Rect) {
+    public init(id: ScreenID, frame: Rect, area: Rect, desktop: SpaceID?) {
         self.id = id
         self.frame = frame
         self.area = area
+        self.desktop = desktop
     }
 }
 
-/// Decides where every tiled window goes, with one tree per screen.
+/// Decides where every tiled window goes. Every desktop has its own tree on every screen.
 public struct Layout: Sendable {
     public var gap: Double
     public var padding: Double
-    private(set) var trees: [ScreenID: LayoutTree] = [:]
-    /// The windows of the last update.
+    private(set) var trees: [Place: LayoutTree] = [:]
+    /// The windows of the last update, and those on other desktops as they were when they last showed.
     private var last: [ListedWindow] = []
+
+    struct Place: Hashable {
+        var screen: ScreenID
+        var desktop: SpaceID
+    }
 
     public init(gap: Double = 4, padding: Double = 4) {
         self.gap = gap
         self.padding = padding
     }
 
-    /// Takes over the windows that are there now, from front to back, and gives the place of each one.
+    /// All windows that have a place, also on desktops that aren't showing.
+    public var windows: Set<WindowID> {
+        Set(trees.values.flatMap(\.windows))
+    }
+
+    public func hasWindows(on desktop: SpaceID) -> Bool {
+        trees.keys.contains { $0.desktop == desktop }
+    }
+
+    private func place(of screen: Screen) -> Place? {
+        screen.desktop.map { Place(screen: screen.id, desktop: $0) }
+    }
+
+    /// Takes over the windows that are showing now, from front to back, and gives the place of each one.
     /// Windows that are gone leave their space to others, and new ones get a place.
-    public mutating func update(screens: [Screen], windows: [ListedWindow]) -> [WindowID: Rect] {
+    ///
+    /// `spaces` has every window that exists, with the desktops it is on. That is none for a full screen
+    /// window, which keeps its place until its desktop shows without it. Desktops that aren't showing keep
+    /// their layout, except for windows that were closed or moved to another desktop.
+    public mutating func update(
+        screens: [Screen], windows: [ListedWindow], spaces: [WindowID: Set<SpaceID>]
+    ) -> [WindowID: Rect] {
         guard !screens.isEmpty else { return [:] }
         let present = Set(windows.map(\.id))
-        trees = trees.filter { id, _ in screens.contains { $0.id == id } }
+        let showing = Set(screens.compactMap(place))
+        trees = trees.filter { place, _ in screens.contains { $0.id == place.screen } }
+
         // Another tab of the same window has its own number, but it is where the one before was.
         for old in last where !present.contains(old.id) {
             let arrived = windows.first { window in
                 window.isAnotherTab(of: old) && !trees.values.contains { $0.windows.contains(window.id) }
             }
             guard let arrived else { continue }
-            for id in trees.keys { trees[id]!.replace(old.id, with: arrived.id) }
-        }
-        last = windows
-        for (id, tree) in trees {
-            for window in tree.windows where !present.contains(window) { trees[id]!.remove(window) }
+            for place in showing { trees[place]?.replace(old.id, with: arrived.id) }
         }
 
-        let placed = Set(trees.values.flatMap(\.windows))
-        // Windows that arrive together keep their order on screen.
-        let new = windows.filter { !placed.contains($0.id) }.sorted { ($0.frame.x, $0.frame.y, $0.id) < ($1.frame.x, $1.frame.y, $1.id) }
-        let newByScreen = Dictionary(grouping: new) { window in
-            let center = window.frame.center
-            return screens.min { $0.frame.distance(to: center) < $1.frame.distance(to: center) }!.id
+        for (place, tree) in trees {
+            for window in tree.windows {
+                let isOnDesktop = spaces[window].map { $0.isEmpty || $0.contains(place.desktop) } ?? false
+                if !isOnDesktop || (showing.contains(place) && !present.contains(window)) {
+                    trees[place]!.remove(window)
+                }
+            }
         }
+
+        let kept = self.windows
+        last = last.filter { !present.contains($0.id) && kept.contains($0.id) } + windows
+
+        // Windows that arrive together keep their order on screen.
+        let ordered = windows.sorted { ($0.frame.x, $0.frame.y, $0.id) < ($1.frame.x, $1.frame.y, $1.id) }
+        var arrivedByPlace: [Place: [WindowID]] = [:]
+        for window in ordered {
+            let own = screens.filter { $0.desktop.map(spaces[window.id, default: []].contains) ?? false }
+            let center = window.frame.center
+            let isPlaced = own.contains { trees[place(of: $0)!]?.windows.contains(window.id) ?? false }
+            guard !isPlaced,
+                let nearest = own.min(by: { $0.frame.distance(to: center) < $1.frame.distance(to: center) })
+            else { continue }
+            arrivedByPlace[place(of: nearest)!, default: []].append(window.id)
+        }
+
+        var frames: [WindowID: Rect] = [:]
         for screen in screens {
-            guard let arrived = newByScreen[screen.id]?.map(\.id) else { continue }
+            guard let place = place(of: screen) else { continue }
             let area = screen.area.inset(by: padding)
-            var tree = trees[screen.id] ?? LayoutTree()
+            var tree = trees[place] ?? LayoutTree()
+            let arrived = arrivedByPlace[place] ?? []
             // The frontmost of the windows that were there already is the one that had focus.
             if var neighbor = windows.first(where: { tree.windows.contains($0.id) })?.id {
                 for id in arrived {
@@ -65,14 +111,10 @@ public struct Layout: Sendable {
             } else {
                 tree = LayoutTree(arrived, in: area, gap: gap)
             }
-            trees[screen.id] = tree
+            trees[place] = tree
+            frames.merge(tree.frames(in: area, gap: gap)) { first, _ in first }
         }
-
-        var frames: [WindowID: Rect] = [:]
-        for screen in screens {
-            guard let tree = trees[screen.id] else { continue }
-            frames.merge(tree.frames(in: screen.area.inset(by: padding), gap: gap)) { first, _ in first }
-        }
+        trees = trees.filter { !$0.value.windows.isEmpty }
         return frames
     }
 }
