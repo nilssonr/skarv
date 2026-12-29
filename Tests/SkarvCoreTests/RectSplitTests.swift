@@ -17,6 +17,12 @@ struct RectSplitTests {
         #expect(bottom == Rect(x: 4, y: 605, width: 1792, height: 560))
     }
 
+    @Test func ratioIsTheShareOfTheFirstPart() {
+        let (left, right) = screen.split(.sideBySide, ratio: 0.25, gap: 4)
+        #expect(left.width == 447)
+        #expect(right == Rect(x: 455, y: 40, width: 1341, height: 1125))
+    }
+
     @Test(arguments: [0, 0.1, 1.0 / 3, 0.5, 0.9, 1])
     func partsAndGapFillTheArea(ratio: Double) {
         for width in [0, 1, 3.5, 101, 1792] {

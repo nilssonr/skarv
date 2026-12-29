@@ -9,7 +9,7 @@ let package = Package(
     platforms: [.macOS("27.0")],
     targets: [
         .target(name: "SkarvCore", swiftSettings: strict),
-        .target(name: "CPrivateMacOS"),
+        .target(name: "CPrivateMacOS", cSettings: [.enableWarning("all"), .treatAllWarnings(as: .error)]),
         .target(name: "SkarvMac", dependencies: ["SkarvCore", "CPrivateMacOS"], swiftSettings: strict),
         .executableTarget(name: "skarv", dependencies: ["SkarvCore", "SkarvMac"], swiftSettings: strict),
         .testTarget(name: "SkarvCoreTests", dependencies: ["SkarvCore"], swiftSettings: strict),
