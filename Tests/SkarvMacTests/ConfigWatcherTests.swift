@@ -56,6 +56,17 @@ struct ConfigWatcherTests {
         #expect(watcher.loaded.failure == nil)
     }
 
+    @Test func aFileThatBecomesReadableIsRead() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try write("10")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        let watcher = ConfigWatcher(ConfigFile(url: file))
+        #expect(watcher.loaded.failure != nil)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        checkTwice(watcher)
+        #expect(watcher.loaded.config.gap == 10)
+    }
+
     @Test func aChangeBehindASymbolicLinkIsRead() throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let (first, second) = (folder.appending(path: "first.toml"), folder.appending(path: "second.toml"))

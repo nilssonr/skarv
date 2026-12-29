@@ -37,6 +37,7 @@ final class ConfigWatcher {
         var device: dev_t
         var number: ino_t
         var size: off_t
+        /// When the file or its permissions changed. The time of the last save doesn't show a `chmod`.
         var seconds: Int
         var nanoseconds: Int
 
@@ -47,8 +48,8 @@ final class ConfigWatcher {
             device = info.st_dev
             number = info.st_ino
             size = info.st_size
-            seconds = info.st_mtimespec.tv_sec
-            nanoseconds = info.st_mtimespec.tv_nsec
+            seconds = info.st_ctimespec.tv_sec
+            nanoseconds = info.st_ctimespec.tv_nsec
         }
     }
 

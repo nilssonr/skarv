@@ -61,10 +61,15 @@ final class Tiler {
     }
 
     func use(_ new: Config) {
+        if new.floating != config.floating {
+            // A window that was toggled back is like its app again, so it follows the new rules.
+            floatingByHand = floatingByHand.filter { $0.value.isFloating != isAppFloating($0.value.window) }
+        }
         config = new
         layout.gap = new.gap
         layout.padding = new.padding
-        update()
+        // Does nothing without permission. The table is empty then, and an update would drop every layout.
+        tracker.compareNow()
     }
 
     func update() {
@@ -307,7 +312,10 @@ final class Tiler {
     }
 
     private func isFloating(_ window: ListedWindow) -> Bool {
-        if let choice = floatingByHand[window.id] { return choice.isFloating }
+        floatingByHand[window.id]?.isFloating ?? isAppFloating(window)
+    }
+
+    private func isAppFloating(_ window: ListedWindow) -> Bool {
         // An app that macOS doesn't know yet is looked up again next time. Some programs have no identifier.
         if bundles[window.app] == nil, let app = NSRunningApplication(processIdentifier: window.app) {
             bundles[window.app] = app.bundleIdentifier ?? (app.isFinishedLaunching ? "" : nil)
