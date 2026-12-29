@@ -25,7 +25,7 @@ final class PermissionWindow {
                 """
                 \(stepsForFirstAccess)
 
-                Until then, skarv doesn't move any windows.
+                \(reason)
                 """
             )
         case .chosenAppsOnly:
@@ -38,11 +38,18 @@ final class PermissionWindow {
                 2. Click skarv in the list.
                 3. Turn on Control Your Entire Mac and All Apps.
 
-                Until then, skarv doesn't move any windows.
+                \(reason)
                 """
             )
         }
     }
+
+    private static let reason = """
+        macOS warns that skarv will be able to read and control everything. It has no smaller permission that \
+        covers the windows of all apps. skarv uses it only to find, focus, move and resize windows.
+
+        Until you allow it, skarv doesn't move any windows.
+        """
 
     private static var stepsForFirstAccess: String {
         // 27.3 split Device Control and Data Access into two settings and changed how apps are added.

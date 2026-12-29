@@ -19,6 +19,23 @@ public enum SkarvApp {
         if watcher.permission == .none { Permission.request() }
         watcher.start()
 
-        withExtendedLifetime((lock, watcher)) { app.run() }
+        // Opening skarv.app again brings back a permission window that was closed.
+        let delegate = AppDelegate { permissionWindow.update(for: watcher.permission) }
+        app.delegate = delegate
+
+        withExtendedLifetime((lock, watcher, delegate)) { app.run() }
+    }
+}
+
+private final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let onReopen: () -> Void
+
+    init(onReopen: @escaping () -> Void) {
+        self.onReopen = onReopen
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        onReopen()
+        return false
     }
 }
