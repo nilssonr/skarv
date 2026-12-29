@@ -72,6 +72,14 @@ struct LayoutTests {
         #expect(layout.trees[one]?.windows == [3, 2])
     }
 
+    @Test mutating func aTabThatIsDraggedOutGetsAPlaceUntilItIsMergedAgain() {
+        let other = window(2, x: 900)
+        let before = update(screens: [left], windows: [window(1, x: 10), other])
+        _ = update(screens: [left], windows: [window(3, x: 40), window(1, x: 10), other])
+        #expect(layout.trees[one]?.windows == [1, 3, 2])
+        #expect(update(screens: [left], windows: [window(1, x: 10), other]) == before)
+    }
+
     @Test mutating func eachScreenHasItsOwnTree() {
         let frames = update(screens: [left, right], windows: [window(1), window(2, x: 2000)])
         #expect(layout.trees[one]?.windows == [1])

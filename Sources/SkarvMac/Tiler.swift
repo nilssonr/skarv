@@ -18,10 +18,12 @@ final class Tiler {
     private var originals: [WindowID: Rect] = [:]
     private let floating = FloatingApps()
     private var bundles: [AppID: String] = [:]
+    private var hiddenSince: [WindowID: Double] = [:]
     private var lastCheck = -Double.infinity
     private var showing: Set<SpaceID> = []
     private var lastSwitch = -Double.infinity
     private static let settleTime = 0.3
+    private static let tabChangeTime = 0.05
 
     init(tracker: WindowTracker) {
         self.tracker = tracker
@@ -50,7 +52,7 @@ final class Tiler {
         let mustWait = table.uncontrolled.contains { window, failure in
             failure == nil && (!spaces[window.id]!.isDisjoint(with: newDesktops) || replaced.contains { window.isAnotherTab(of: $0) })
         }
-        if mustWait { return }
+        if mustWait || isChangingTab(spaces) { return }
         let windows = table.controlledOnScreen.filter { table.controlled[$0.id]!.canBeTiled && !isFloating($0) }
         // A full screen window comes back to its desktop, so it hasn't moved to another one.
         let fullScreen = displays.reduce(into: Set<SpaceID>()) { $0.formUnion($1.fullScreen) }
@@ -66,6 +68,17 @@ final class Tiler {
         let wrong = new.filter { id, place in places[id] != place || table.listed[id]?.frame.isClose(to: place) != true }
         places = new
         tracker.place(wrong.merging(released) { place, _ in place })
+    }
+
+    /// When another tab is selected, no tab is on screen for a few milliseconds. The old one still exists, but it
+    /// isn't on any desktop. Wait a moment before its place is given away, because the new tab should get it.
+    private func isChangingTab(_ spaces: [WindowID: Set<SpaceID>]) -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        let hidden = tracker.table.listed.values.filter { places[$0.id] != nil && !$0.isOnScreen && spaces[$0.id]?.isEmpty == true }
+        hiddenSince = Dictionary(uniqueKeysWithValues: hidden.map { ($0.id, hiddenSince[$0.id] ?? now) })
+        let mustWait = hiddenSince.values.contains { now - $0 < Self.tabChangeTime }
+        if mustWait { tracker.compare(after: Self.tabChangeTime) }
+        return mustWait
     }
 
     private func isFloating(_ window: ListedWindow) -> Bool {

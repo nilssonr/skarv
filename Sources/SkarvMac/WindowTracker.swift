@@ -59,6 +59,14 @@ final class WindowTracker {
         }
     }
 
+    /// Compares once more, sooner than the timer would.
+    func compare(after delay: Double) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.timer != nil else { return }
+            self.compare()
+        }
+    }
+
     func cancelPlaces() {
         for connection in connections.values { connection.cancelPlaces() }
     }
