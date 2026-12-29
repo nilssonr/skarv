@@ -1,0 +1,75 @@
+import AppKit
+import SkarvCore
+
+/// Keeps the table of windows up to date. New windows come from events of the apps, and from comparing the
+/// table with the system's window list, because apps don't report every window.
+@MainActor
+final class WindowTracker {
+    static let interval = 0.25
+    static let answerTimeout: Float = 0.25
+
+    private(set) var table = WindowTable()
+    private var connections: [AppID: AppConnection] = [:]
+    private var timer: Timer?
+
+    func start() {
+        guard timer == nil else { return }
+        // Applies to every element in this process.
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), Self.answerTimeout)
+        let timer = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.compare() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+        compare()
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        for connection in connections.values { connection.stop() }
+        connections = [:]
+        table = WindowTable()
+    }
+
+    private func compare() {
+        guard let windows = WindowList.read() else {
+            // Not the same as a list without windows, which would drop every window from the table.
+            SkarvApp.log.error("macOS didn't give the window list")
+            return
+        }
+        table.update(windows.filter { $0.app != getpid() })
+        let windowsByApp = Dictionary(grouping: table.listed.values, by: \.app)
+        for (app, connection) in connections where windowsByApp[app] == nil {
+            connection.stop()
+            connections[app] = nil
+        }
+        for (app, wanted) in table.windowsToAskAbout(at: ProcessInfo.processInfo.systemUptime) {
+            connection(to: app).ask(for: wanted, existing: Set(windowsByApp[app, default: []].map(\.id)))
+        }
+    }
+
+    private func connection(to app: AppID) -> AppConnection {
+        if let connection = connections[app] { return connection }
+        let id = UUID()
+        let connection = AppConnection(id: id, app: app) { [weak self] report in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.handle(report, from: id, of: app) } }
+        }
+        connections[app] = connection
+        connection.start()
+        return connection
+    }
+
+    private func handle(_ report: AppConnection.Report, from connection: UUID, of app: AppID) {
+        // A connection that was stopped can still have a report on its way.
+        guard connections[app]?.id == connection else { return }
+        switch report {
+        case .gainedControl(let windows):
+            let before = table.controlled
+            table.gainedControl(of: windows)
+            for id in table.controlled.subtracting(before) { SkarvApp.log.debug("Found window \(id)") }
+        case .failed(let windows, let failure):
+            table.failed(windows, failure)
+        }
+    }
+}

@@ -4,14 +4,27 @@ import SkarvCore
 /// The text of `skarv status`.
 struct Status {
     var permission: Permission
+    var windows = WindowTable()
     var macOS = ProcessInfo.processInfo.operatingSystemVersionString
 
     var text: String {
-        """
-        skarv \(skarvVersion) is running
-        macOS: \(macOS)
-        Permission: \(permissionText)
-        """
+        var lines = [
+            "skarv \(skarvVersion) is running",
+            "macOS: \(macOS)",
+            "Permission: \(permissionText)",
+        ]
+        guard permission == .full else { return lines.joined(separator: "\n") }
+
+        let uncontrolled = windows.uncontrolled
+        lines.append("Windows on screen: \(windows.controlledOnScreen.count + uncontrolled.count)")
+        if !uncontrolled.isEmpty {
+            lines.append("Not under control: \(uncontrolled.count)")
+            for (window, failure) in uncontrolled {
+                let size = "\(Int(window.frame.width))x\(Int(window.frame.height))"
+                lines.append("  \(window.appName), window \(window.id), \(size): \(reason(failure))")
+            }
+        }
+        return lines.joined(separator: "\n")
     }
 
     private var permissionText: String {
@@ -19,6 +32,16 @@ struct Status {
         case .none: "missing. skarv can't control any windows"
         case .chosenAppsOnly: "only for the apps you chose. skarv needs all apps"
         case .full: "full access"
+        }
+    }
+
+    private func reason(_ failure: ControlFailure?) -> String {
+        switch failure {
+        case nil: "asking the app"
+        case .timedOut: "the app doesn't answer"
+        case .refused: "macOS refused access to the app"
+        case .notNamedByApp: "the app doesn't name it as one of its windows"
+        case .other(let code): "Accessibility error \(code)"
         }
     }
 }

@@ -1,0 +1,53 @@
+import Testing
+
+@testable import SkarvCore
+
+struct WindowTableTests {
+    var table = WindowTable()
+
+    private func window(_ id: WindowID, app: AppID = 1, onScreen: Bool = true) -> ListedWindow {
+        ListedWindow(
+            id: id, app: app, appName: "App \(app)", frame: Rect(x: 0, y: 0, width: 100, height: 100), isOnScreen: onScreen)
+    }
+
+    @Test mutating func asksEachAppAboutItsWindowsOnScreen() {
+        table.update([window(1), window(2), window(3, app: 2), window(4, onScreen: false)])
+        #expect(table.windowsToAskAbout(at: 0) == [1: [1, 2], 2: [3]])
+    }
+
+    @Test mutating func asksAgainUntilTheWindowIsControlled() {
+        table.update([window(1)])
+        #expect(!table.windowsToAskAbout(at: 0).isEmpty)
+        #expect(table.windowsToAskAbout(at: 0.1).isEmpty)
+        #expect(!table.windowsToAskAbout(at: 0.25).isEmpty)
+        table.gainedControl(of: [1])
+        #expect(table.windowsToAskAbout(at: 10).isEmpty)
+        #expect(table.uncontrolled.isEmpty)
+    }
+
+    @Test mutating func asksLessOftenAfterAWhileButNeverStops() {
+        table.update([window(1)])
+        let attempts = stride(from: 0.0, to: 3600, by: 0.25).filter { !table.windowsToAskAbout(at: $0).isEmpty }
+        #expect(attempts.count > 800 && attempts.count < 1000)
+        #expect(attempts.last! > 3590)
+    }
+
+    @Test mutating func aFailureKeepsTheWindowsThatAreControlled() {
+        table.update([window(1), window(2)])
+        table.gainedControl(of: [1])
+        table.failed([1, 2], .timedOut)
+        #expect(table.controlled == [1])
+        #expect(table.uncontrolled.map(\.window.id) == [2])
+        #expect(table.uncontrolled.first?.failure == .timedOut)
+    }
+
+    @Test mutating func forgetsAWindowOnlyWhenTheSystemDoes() {
+        table.update([window(1), window(2)])
+        table.gainedControl(of: [1, 2])
+        table.update([window(1, onScreen: false)])
+        #expect(table.controlled == [1])
+        #expect(table.controlledOnScreen.isEmpty)
+        table.gainedControl(of: [2])
+        #expect(table.controlled == [1])
+    }
+}

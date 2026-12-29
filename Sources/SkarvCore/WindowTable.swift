@@ -1,0 +1,107 @@
+public typealias WindowID = UInt32
+public typealias AppID = Int32
+
+/// A window in the system's own window list. Being in the list doesn't mean that skarv can control it.
+public struct ListedWindow: Equatable, Sendable {
+    public var id: WindowID
+    public var app: AppID
+    public var appName: String
+    public var frame: Rect
+    public var isOnScreen: Bool
+
+    public init(id: WindowID, app: AppID, appName: String, frame: Rect, isOnScreen: Bool) {
+        self.id = id
+        self.app = app
+        self.appName = appName
+        self.frame = frame
+        self.isOnScreen = isOnScreen
+    }
+}
+
+/// Why skarv can't control a window. These are kept apart, because a busy app is not the same as an app
+/// without windows.
+public enum ControlFailure: Equatable, Sendable {
+    case timedOut
+    case refused
+    /// The app answered, but the window wasn't among the ones it named.
+    case notNamedByApp
+    case other(code: Int32)
+}
+
+/// Compares the system's window list with the windows skarv can control. A window leaves the table only
+/// when the system no longer lists it, never because an app didn't answer.
+public struct WindowTable: Sendable {
+    public private(set) var listed: [WindowID: ListedWindow] = [:]
+    public private(set) var controlled: Set<WindowID> = []
+    private var failures: [WindowID: ControlFailure] = [:]
+    private var retries: [WindowID: Retry] = [:]
+
+    public init() {}
+
+    /// Takes over a new window list.
+    public mutating func update(_ windows: [ListedWindow]) {
+        listed = Dictionary(windows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        controlled.formIntersection(listed.keys)
+        failures = failures.filter { listed[$0.key] != nil }
+        retries = retries.filter { listed[$0.key]?.isOnScreen == true }
+    }
+
+    public mutating func gainedControl(of windows: Set<WindowID>) {
+        controlled.formUnion(windows.intersection(listed.keys))
+        for id in windows {
+            failures[id] = nil
+            retries[id] = nil
+        }
+    }
+
+    public mutating func failed(_ windows: Set<WindowID>, _ failure: ControlFailure) {
+        for id in windows where listed[id] != nil && !controlled.contains(id) { failures[id] = failure }
+    }
+
+    /// The windows on screen that skarv should ask their apps about now. Each one is asked about again
+    /// until it is controlled: quickly at first, then less often.
+    public mutating func windowsToAskAbout(at time: Double) -> [AppID: Set<WindowID>] {
+        var result: [AppID: Set<WindowID>] = [:]
+        for window in listed.values where window.isOnScreen && !controlled.contains(window.id) {
+            var retry = retries[window.id] ?? Retry()
+            guard retry.isDue(at: time) else { continue }
+            retries[window.id] = retry
+            result[window.app, default: []].insert(window.id)
+        }
+        return result
+    }
+
+    /// Windows on screen that aren't controlled, with the reason if there is one yet.
+    public var uncontrolled: [(window: ListedWindow, failure: ControlFailure?)] {
+        listed.values
+            .filter { $0.isOnScreen && !controlled.contains($0.id) }
+            .sorted { ($0.appName, $0.id) < ($1.appName, $1.id) }
+            .map { ($0, failures[$0.id]) }
+    }
+
+    public var controlledOnScreen: [ListedWindow] {
+        listed.values.filter { $0.isOnScreen && controlled.contains($0.id) }.sorted { $0.id < $1.id }
+    }
+}
+
+private struct Retry {
+    static let quickAttempts = 8
+    static let shortest = 0.25
+    static let longest = 4.0
+
+    private var attempts = 0
+    private var next = -Double.infinity
+
+    mutating func isDue(at time: Double) -> Bool {
+        guard time >= next else { return false }
+        attempts += 1
+        let doublings = Double(max(0, attempts - Self.quickAttempts))
+        // Slightly less than the delay, so that a timer that is a little early doesn't skip a turn.
+        next = time + min(Self.shortest * pow2(doublings), Self.longest) * 0.9
+        return true
+    }
+
+    private func pow2(_ exponent: Double) -> Double {
+        exponent >= 10 ? 1024 : Double(1 << Int(exponent))
+    }
+}
