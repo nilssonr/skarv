@@ -95,6 +95,16 @@ struct LayoutTests {
         #expect(layout.trees[one]?.windows == [1, 2, 3])
     }
 
+    @Test mutating func theOldPlaceIsKeptWhenAnotherWindowChangesTabs() {
+        let left = left
+        _ = update(screens: [left], windows: [window(1, x: 10), window(2, x: 900)])
+        _ = update(screens: [left], windows: [window(2, x: 900)], spaces: [1: [10]])
+        // 3 is another tab of 2.
+        _ = update(screens: [left], windows: [window(3, x: 900)], spaces: [1: [10]])
+        _ = update(screens: [left], windows: [window(1, x: 10), window(3, x: 900)])
+        #expect(layout.trees[one]?.windows == [1, 3])
+    }
+
     @Test mutating func aClosedWindowIsNotRemembered() {
         _ = threeWindows()
         _ = update(screens: [left], windows: [window(1), window(3)])

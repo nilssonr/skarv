@@ -186,9 +186,18 @@ final class AppConnection: Thread, @unchecked Sendable {
         guard ContinuousClock.now - asked < .milliseconds(500) else {
             return SkarvApp.log.info("Window \(id) didn't change to or from full screen, because its app was busy")
         }
-        guard let window = elements[id] else { return }
+        if elements[id] == nil, case .success(let found) = readWindows() { elements[id] = found[id] }
+        guard var window = elements[id] else {
+            return SkarvApp.log.error("Window \(id) can't change to or from full screen: its app doesn't name it")
+        }
         var value: CFTypeRef?
         var error = AXUIElementCopyAttributeValue(window, "AXFullScreen" as CFString, &value)
+        // The element can be out of date, as in `setFrame`.
+        if error == .invalidUIElement, case .success(let found) = readWindows(), let new = found[id] {
+            elements[id] = new
+            window = new
+            error = AXUIElementCopyAttributeValue(window, "AXFullScreen" as CFString, &value)
+        }
         if error == .success {
             error = AXUIElementSetAttributeValue(
                 window, "AXFullScreen" as CFString, value as? Bool == true ? kCFBooleanFalse : kCFBooleanTrue)

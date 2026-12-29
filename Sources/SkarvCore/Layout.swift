@@ -61,6 +61,12 @@ public struct Layout: Sendable {
         return frames
     }
 
+    /// Keeps the old places of windows that left, when another tab of a window is selected.
+    public mutating func tabChanged(from old: WindowID, to new: WindowID) {
+        if let own = before.removeValue(forKey: old) { before[new] = own }
+        for window in before.keys { before[window]!.tree.replace(old, with: new) }
+    }
+
     public func hasWindows(on desktop: SpaceID) -> Bool {
         trees.keys.contains { $0.desktop == desktop }
     }
@@ -134,6 +140,7 @@ public struct Layout: Sendable {
             guard let arrived else { continue }
             for place in showing { trees[place]?.replace(old.id, with: arrived.id) }
             if zoomed.remove(old.id) != nil { zoomed.insert(arrived.id) }
+            tabChanged(from: old.id, to: arrived.id)
         }
 
         before = before.filter { spaces[$0.key] != nil }

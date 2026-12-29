@@ -10,6 +10,16 @@ final class Tiler {
         case paused(because: String)
     }
 
+    private struct FloatChoice {
+        var isFloating: Bool
+        /// As it was when it last showed.
+        var window: ListedWindow
+        /// When it was first missed. That is nil while it shows or is minimized.
+        var hiddenAt: Double?
+        /// True until it is clear that no other tab took over.
+        var mayBeTab = true
+    }
+
     private(set) var state = State.arranging
     private let tracker: WindowTracker
     private let config: Config
@@ -18,7 +28,7 @@ final class Tiler {
     /// The same, except that a zoomed window has the whole desktop.
     private var targets: [WindowID: Rect] = [:]
     /// Windows that the user took out of the layout, or put in although their app floats.
-    private var floatingByHand: [WindowID: (isFloating: Bool, window: ListedWindow)] = [:]
+    private var floatingByHand: [WindowID: FloatChoice] = [:]
     /// Where windows were before they got a place.
     private var originals: [WindowID: Rect] = [:]
     private let floating: FloatingApps
@@ -181,7 +191,7 @@ final class Tiler {
         startResize()
         layout.resize(window, direction, by: points, minimums: minimums, screens: Self.screens(displays))
         update()
-        resized = targets
+        resized = places
     }
 
     func balance() {
@@ -190,7 +200,7 @@ final class Tiler {
         startResize()
         layout.balance(desktops: PrivateMacOS.spaces(of: window), minimums: minimums, screens: Self.screens(displays))
         update()
-        resized = targets
+        resized = places
     }
 
     func toggle(_ toggle: Action.Toggle) {
@@ -200,7 +210,7 @@ final class Tiler {
         case .float:
             // Dialogs and windows with a fixed size always float.
             guard tracker.table.controlled[window]?.canBeTiled == true else { return }
-            floatingByHand[window] = (!isFloating(listed), listed)
+            floatingByHand[window] = FloatChoice(isFloating: !isFloating(listed), window: listed)
             update()
         case .zoom:
             layout.toggleZoom(window)
@@ -210,21 +220,41 @@ final class Tiler {
         }
     }
 
-    /// Another tab of a window is a new window to macOS, and floats if the one before did.
+    /// Another tab of a window is a new window to macOS, and floats if the one before did. The choice moves along,
+    /// so that a hidden tab doesn't keep an old one.
     private func followTabs() {
-        let listed = tracker.table.listed
-        for (id, choice) in floatingByHand {
-            let now = listed[id]
+        let table = tracker.table
+        let listedAt = tracker.listedAt
+        let choices = floatingByHand
+        for (id, choice) in choices {
+            let now = table.listed[id]
             if let now, now.isOnScreen {
                 floatingByHand[id]!.window = now
+                floatingByHand[id]!.hiddenAt = nil
+                floatingByHand[id]!.mayBeTab = true
                 continue
             }
             // A minimized window isn't a hidden tab. It is still on a desktop.
-            guard now == nil || PrivateMacOS.spaces(of: id).isEmpty else { continue }
-            let tab = tracker.table.controlledOnScreen.first {
-                floatingByHand[$0.id] == nil && places[$0.id] == nil && $0.isAnotherTab(of: choice.window)
+            guard now == nil || (choice.mayBeTab && PrivateMacOS.spaces(of: id).isEmpty) else { continue }
+            func isNextTab(_ window: ListedWindow) -> Bool {
+                // A window that showed before with a choice of its own isn't a tab that was selected now.
+                if let other = choices[window.id], other.hiddenAt == nil { return false }
+                return places[window.id] == nil && window.isAnotherTab(of: choice.window)
             }
-            if let tab { floatingByHand[tab.id] = (choice.isFloating, tab) }
+            if choice.mayBeTab, let tab = table.controlledOnScreen.first(where: isNextTab) {
+                floatingByHand[tab.id] = FloatChoice(isFloating: choice.isFloating, window: tab)
+                floatingByHand[id] = nil
+                layout.tabChanged(from: id, to: tab.id)
+                continue
+            }
+            // The next tab can show a moment later, and its app may have to answer first.
+            let hiddenAt = choice.hiddenAt ?? listedAt
+            floatingByHand[id]!.hiddenAt = hiddenAt
+            let mustWait = listedAt - hiddenAt < Self.tabChangeTime
+                || table.uncontrolled.contains { $0.failure == nil && isNextTab($0.window) }
+            if mustWait { continue }
+            // An app can keep a closed window. A window that opens in its place much later isn't a tab of it.
+            floatingByHand[id]!.mayBeTab = false
             if now == nil { floatingByHand[id] = nil }
         }
     }
@@ -255,7 +285,7 @@ final class Tiler {
             width: isFirstTime || extra.width > 30 ? chosen.width : 0, height: isFirstTime || extra.height > 30 ? chosen.height : 0)
         layout.grow(window, to: size, minimums: minimums, screens: Self.screens(displays))
         update()
-        resized = targets
+        resized = places
     }
 
     private func neighbor(_ direction: Direction) -> (window: WindowID, target: WindowID)? {
