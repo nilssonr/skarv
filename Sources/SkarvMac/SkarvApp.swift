@@ -21,13 +21,14 @@ public enum SkarvApp {
         // Without a usable file skarv still works, and `skarv status` says what is wrong.
         let tiler = Tiler(tracker: tracker, config: (try? config.get()) ?? Config())
         tracker.onUpdate = { tiler.update() }
-        let shortcuts = Shortcuts((try? config.get())?.shortcuts ?? []) { action in
+        let perform = { (action: Action) in
             switch action {
             case .open(let app, let new): AppLauncher.open(app, new: new)
             case .focus(let direction): tiler.focus(direction)
             case .warp(let direction): tiler.warp(direction)
             }
         }
+        let shortcuts = Shortcuts((try? config.get())?.shortcuts ?? [], perform: perform)
         shortcuts.start()
         let watcher = PermissionWatcher { permission in
             log.notice("Permission: \(String(describing: permission), privacy: .public)")
@@ -39,8 +40,16 @@ public enum SkarvApp {
 
         try CommandSocket.listen(at: folder.appending(path: "socket")) { words in
             do {
-                return Reply(
-                    succeeded: true, text: answer(try Command(words: words), config, watcher, tracker, tiler, shortcuts))
+                switch try Command(words: words) {
+                case .status:
+                    return Reply(succeeded: true, text: status(config, watcher, tracker, tiler, shortcuts))
+                case .perform(let action):
+                    if case .paused(let other) = tiler.state {
+                        return Reply(succeeded: false, text: "skarv doesn't control windows while \(other) is running")
+                    }
+                    perform(action)
+                    return Reply(succeeded: true, text: "")
+                }
             } catch {
                 return Reply(succeeded: false, text: "\(error)")
             }
@@ -53,24 +62,21 @@ public enum SkarvApp {
         withExtendedLifetime((lock, watcher, delegate)) { app.run() }
     }
 
-    private static func answer(
-        _ command: Command, _ config: Result<Config, ConfigFile.Failure>, _ watcher: PermissionWatcher,
+    private static func status(
+        _ config: Result<Config, ConfigFile.Failure>, _ watcher: PermissionWatcher,
         _ tracker: WindowTracker, _ tiler: Tiler, _ shortcuts: Shortcuts
     ) -> String {
-        switch command {
-        case .status:
-            watcher.check()
-            var problems = shortcuts.problems.map { "Shortcut \($0)" }
-            for case .open(let app, _) in ((try? config.get())?.shortcuts ?? []).map(\.action) where AppLauncher.find(app) == nil {
-                problems.append("The app \"\(app)\" wasn't found")
-            }
-            if Shortcuts.isSecureInputOn {
-                problems.append("An app has secure input on, for example for a password. Shortcuts may not work until it is off")
-            }
-            return Status(
-                permission: watcher.permission, config: config, problems: problems, windows: tracker.table, tiling: tiler.state
-            ).text
+        watcher.check()
+        var problems = shortcuts.problems.map { "Shortcut \($0)" }
+        for case .open(let app, _) in ((try? config.get())?.shortcuts ?? []).map(\.action) where AppLauncher.find(app) == nil {
+            problems.append("The app \"\(app)\" wasn't found")
         }
+        if Shortcuts.isSecureInputOn {
+            problems.append("An app has secure input on, for example for a password. Shortcuts may not work until it is off")
+        }
+        return Status(
+            permission: watcher.permission, config: config, problems: problems, windows: tracker.table, tiling: tiler.state
+        ).text
     }
 }
 

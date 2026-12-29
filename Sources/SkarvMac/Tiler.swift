@@ -158,6 +158,7 @@ final class Tiler {
     private func neighbor(_ direction: Direction) -> (window: WindowID, target: WindowID)? {
         tracker.compareNow()
         guard state == .arranging, let window = focused else { return nil }
+        SkarvApp.log.debug("From window \(window), \(self.places[window] == nil ? "without" : "with", privacy: .public) a place")
         let recent = tracker.table.controlledOnScreen.map(\.id)
         // Just after a switch these are still the places on the desktop before. Focus there would switch back.
         let places = places.filter { tracker.table.listed[$0.key]?.isOnScreen == true }
