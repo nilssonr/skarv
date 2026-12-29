@@ -20,8 +20,8 @@ public enum SkarvApp {
         let config = ConfigWatcher(.standard)
         let tiler = Tiler(tracker: tracker, config: config.loaded.config)
         tracker.onUpdate = { tiler.update() }
-        // Gives the reason if the action can't be done.
-        let perform = { (action: Action) -> String? in
+        // Tells `done` the reason if the action can't be done.
+        let perform = { (action: Action, done: @escaping (String?) -> Void) in
             switch action {
             case .open(let app, let new): AppLauncher.open(app, new: new)
             case .focus(let direction): tiler.focus(direction)
@@ -29,12 +29,14 @@ public enum SkarvApp {
             case .resize(let direction, let points): tiler.resize(direction, by: points)
             case .balance: tiler.balance()
             case .toggle(let toggle): tiler.toggle(toggle)
-            case .move(let desktop): return tiler.move(toDesktop: desktop)
+            case .move(let desktop): return tiler.move(toDesktop: desktop, done: done)
             }
-            return nil
+            done(nil)
         }
         let shortcuts = Shortcuts(config.loaded.config.shortcuts, perform: { action in
-            if let problem = perform(action) { log.error("\(problem, privacy: .public)") }
+            perform(action) { problem in
+                if let problem { log.error("\(problem, privacy: .public)") }
+            }
         })
         shortcuts.start()
         config.onChange = {
@@ -65,7 +67,7 @@ public enum SkarvApp {
                     if case .paused(let other) = tiler.state {
                         return Reply(succeeded: false, text: "skarv doesn't control windows while \(other) is running")
                     }
-                    let problem = perform(action)
+                    let problem = await withCheckedContinuation { answer in perform(action) { answer.resume(returning: $0) } }
                     return Reply(succeeded: problem == nil, text: problem ?? "")
                 }
             } catch {

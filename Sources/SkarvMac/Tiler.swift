@@ -50,7 +50,8 @@ final class Tiler {
     private var grown: Set<WindowID> = []
     private static let resizeTime = 2.0
     /// A move that waits until the app says which of its windows are open.
-    private var waitingMove: (window: ListedWindow, target: SpaceID, unclear: Set<WindowID>, asked: Double)?
+    private var waitingMove: (id: UUID, window: ListedWindow, desktop: Int, done: (String?) -> Void)?
+    private static let answerTime = 0.5
     private static let settleTime = 0.3
     private static let tabChangeTime = 0.05
 
@@ -233,21 +234,26 @@ final class Tiler {
         }
     }
 
-    /// Gives the reason if the window can't be moved.
-    func move(toDesktop number: Int) -> String? {
+    /// Tells `done` once if the window was moved, or else the reason why not. An app may have to answer first.
+    func move(toDesktop number: Int, done: @escaping (String?) -> Void) {
+        move(toDesktop: number, named: nil, done: done)
+    }
+
+    /// `named` are the windows that the app says are open, or nil if it wasn't asked yet.
+    private func move(toDesktop number: Int, named: Set<WindowID>?, done: @escaping (String?) -> Void) {
         tracker.compareNow()
         let table = tracker.table
         guard state == .arranging, let id = focused, let window = table.listed[id], let displays = PrivateMacOS.displaySpaces()
-        else { return "No window has the keyboard" }
+        else { return done("No window has the keyboard") }
         let own = PrivateMacOS.spaces(of: id)
         guard let display = displays.first(where: { !$0.all.isDisjoint(with: own) }), own.count == 1,
             own.isDisjoint(with: display.fullScreen)
-        else { return "Only a window on one desktop can be moved to another" }
+        else { return done("Only a window on one desktop can be moved to another") }
         guard number <= display.desktops.count else {
-            return "There is no desktop \(number). This display has \(display.desktops.count)"
+            return done("There is no desktop \(number). This display has \(display.desktops.count)")
         }
         let target = display.desktops[number - 1]
-        guard !own.contains(target) else { return nil }
+        guard !own.contains(target) else { return done(nil) }
 
         // macOS moves all windows of an app together. Dialogs and panels may come along, but not other normal windows.
         // Hidden tabs and helper windows aren't on any desktop.
@@ -258,28 +264,46 @@ final class Tiler {
         let showing = Set(displays.map(\.current.id))
         // These are minimized or hidden, or the app closed them and kept them. Only the app knows.
         let unclear = others.filter { !$0.isOnScreen && !PrivateMacOS.spaces(of: $0.id).isDisjoint(with: showing) }
-        guard others.count == unclear.count else { return severalWindows(window) }
-        guard unclear.isEmpty else {
-            let now = ProcessInfo.processInfo.systemUptime
-            waitingMove = (window, target, Set(unclear.map(\.id)), now)
-            tracker.askForNames(of: window.app)
-            return nil
+        guard others.count == unclear.count else { return done(severalWindows(window)) }
+        if let named {
+            guard named.isDisjoint(with: unclear.map(\.id)) else { return done(severalWindows(window)) }
+        } else if !unclear.isEmpty {
+            return askBeforeMove(of: window, toDesktop: number, done: done)
         }
-        return moveApp(of: window, to: target)
+        done(moveApp(of: window, to: target))
+    }
+
+    private func askBeforeMove(of window: ListedWindow, toDesktop number: Int, done: @escaping (String?) -> Void) {
+        endWaitingMove("Another move came first, so the window of \(waitingMove?.window.appName ?? "the app") wasn't moved")
+        let id = UUID()
+        waitingMove = (id, window, number, done)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.answerTime) { [weak self] in
+            guard let self, self.waitingMove?.id == id else { return }
+            // The user has probably moved on.
+            self.endWaitingMove("\(window.appName) didn't answer in time, so its window wasn't moved")
+        }
+        tracker.askForNames(of: window.app)
+    }
+
+    private func endWaitingMove(_ problem: String) {
+        guard let move = waitingMove else { return }
+        waitingMove = nil
+        move.done(problem)
     }
 
     private func named(_ windows: Set<WindowID>?, by app: AppID) {
         guard let move = waitingMove, move.window.app == app else { return }
+        guard let windows else { return endWaitingMove("\(move.window.appName) doesn't answer, so its window wasn't moved") }
+        checkForOthers()
+        if case .paused(let other) = state {
+            return endWaitingMove("skarv doesn't control windows while \(other) is running")
+        }
+        guard focused == move.window.id else {
+            return endWaitingMove("The window of \(move.window.appName) lost the keyboard, so it wasn't moved")
+        }
         waitingMove = nil
-        // The user has probably moved on.
-        guard ProcessInfo.processInfo.systemUptime - move.asked < 0.5, focused == move.window.id else { return }
-        let problem =
-            if let windows {
-                windows.isDisjoint(with: move.unclear) ? moveApp(of: move.window, to: move.target) : severalWindows(move.window)
-            } else {
-                "\(move.window.appName) doesn't answer, so its window wasn't moved"
-            }
-        if let problem { SkarvApp.log.error("\(problem, privacy: .public)") }
+        // Checks everything again, because windows can have opened since the question.
+        self.move(toDesktop: move.desktop, named: windows, done: move.done)
     }
 
     private func severalWindows(_ window: ListedWindow) -> String {

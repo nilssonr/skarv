@@ -1,5 +1,6 @@
 import Foundation
 import SkarvCore
+import Synchronization
 
 /// Connects the `skarv` command to the running app. The socket is in a folder that only the user can
 /// open. A request is a JSON array of words and the answer is a `Reply`. Each side closes its half of
@@ -40,7 +41,7 @@ public enum CommandSocket {
 
     /// Answers commands until the process ends. The caller must hold the instance lock, because this
     /// replaces a socket that an earlier copy left behind.
-    static func listen(at url: URL, answer: @escaping @MainActor @Sendable ([String]) -> Reply) throws {
+    static func listen(at url: URL, answer: @escaping @MainActor @Sendable ([String]) async -> Reply) throws {
         let listener = try open()
         unlink(url.path)
         guard try withAddress(url, { bind(listener, $0, $1) }) == 0 else { throw Failure.system("bind", code: errno) }
@@ -63,14 +64,22 @@ public enum CommandSocket {
         thread.start()
     }
 
-    private static func serve(_ connection: Int32, answer: @escaping @MainActor @Sendable ([String]) -> Reply) {
+    private static func serve(_ connection: Int32, answer: @escaping @MainActor @Sendable ([String]) async -> Reply) {
         // A client that sends nothing must not block the others for long.
         guard (try? setTimeout(connection, seconds: 1)) != nil,
             let request = read(from: connection),
             let words = try? JSONDecoder().decode([String].self, from: request)
         else { return }
-        let reply = DispatchQueue.main.sync { MainActor.assumeIsolated { answer(words) } }
-        guard let data = try? JSONEncoder().encode(reply) else { return }
+        // This is a thread of its own, so it can wait for the main thread.
+        let answered = DispatchSemaphore(value: 0)
+        let reply = Mutex<Reply?>(nil)
+        Task { @MainActor in
+            let answer = await answer(words)
+            reply.withLock { $0 = answer }
+            answered.signal()
+        }
+        answered.wait()
+        guard let data = try? JSONEncoder().encode(reply.withLock(\.self)) else { return }
         try? write(data, to: connection)
     }
 
