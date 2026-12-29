@@ -293,7 +293,7 @@ final class Tiler {
             let numbers = displays.flatMap(\.desktops)
             return dragWindow(window, to: target, number: numbers.firstIndex(of: target)! + 1, done: done)
         }
-        if named == nil if !unclear.isEmpty {
+        if named == nil, !unclear.isEmpty {
             return askBeforeMove(of: window, toDesktop: number, done: done)
         }
         done(moveApp(of: window, to: target))
