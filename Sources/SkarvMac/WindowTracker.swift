@@ -16,6 +16,7 @@ final class WindowTracker {
     /// Called after every comparison, and when skarv gained control of windows.
     var onUpdate: () -> Void = {}
     var onClosed: (WindowID) -> Void = { _ in }
+    var onNamed: (AppID, Set<WindowID>?) -> Void = { _, _ in }
     var onRefused: (WindowID, _ place: Rect, _ chosen: Rect) -> Void = { _, _, _ in }
 
     func start() {
@@ -82,6 +83,12 @@ final class WindowTracker {
         connections[app]?.askIfClosed(window)
     }
 
+    /// The answer goes to `onNamed`.
+    func askForNames(of app: AppID) {
+        guard let connection = connections[app] else { return onNamed(app, nil) }
+        connection.askForNames()
+    }
+
     /// Reads the window list now, before an action that depends on it.
     func compareNow() {
         if timer != nil { compare() }
@@ -121,6 +128,8 @@ final class WindowTracker {
             onUpdate()
         case .closed(let window):
             onClosed(window)
+        case .named(let windows):
+            onNamed(app, windows)
         case .lostControl(let window):
             table.lostControl(of: window)
         case .failed(let windows, let failure):

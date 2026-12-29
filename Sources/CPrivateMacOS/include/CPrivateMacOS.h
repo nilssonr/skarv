@@ -16,3 +16,6 @@ CFArrayRef CGSCopyManagedDisplaySpaces(int connection) CF_RETURNS_RETAINED;
 
 // The spaces that the given windows are on. 7 asks for all kinds of spaces.
 CFArrayRef CGSCopySpacesForWindows(int connection, int kinds, CFArrayRef windowNumbers) CF_RETURNS_RETAINED;
+
+// Moves all windows of an app to a space, and opens its new windows there. Space 0 ends that, and the windows stay.
+CGError CGSProcessAssignToSpace(int connection, pid_t app, uint64_t space);

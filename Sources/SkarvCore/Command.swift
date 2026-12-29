@@ -9,7 +9,8 @@ public enum Command: Equatable, Sendable {
 
         public var description: String {
             "unknown command \"\(words.joined(separator: " "))\". Valid commands: status, config check, "
-                + "balance, focus west, warp west, resize west 50 (or south, north, east) and toggle float (or zoom, fullscreen)"
+                + "balance, focus west, warp west, resize west 50 (or south, north, east), "
+                + "toggle float (or zoom, fullscreen) and move to desktop 2"
         }
     }
 
