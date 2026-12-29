@@ -11,13 +11,14 @@ struct StatusTests {
             ListedWindow(id: 7, app: 1, appName: "Mail", frame: frame, isOnScreen: true),
             ListedWindow(id: 8, app: 1, appName: "Mail", frame: frame, isOnScreen: true),
         ])
-        windows.gainedControl(of: [8])
+        windows.gainedControl(of: [8: WindowTraits(isStandard: true, isResizable: true)])
         windows.failed([7], .timedOut)
         #expect(
             Status(permission: .full, windows: windows, macOS: "27.3").text == """
                 skarv \(skarvVersion) is running
                 macOS: 27.3
                 Permission: full access
+                Arranging windows: yes
                 Windows on screen: 2
                 Not under control: 1
                   Mail, window 7, 1800x88: the app doesn't answer

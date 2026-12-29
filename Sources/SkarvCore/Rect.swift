@@ -21,6 +21,17 @@ public enum SplitDirection: Sendable {
 extension Rect {
     public var surface: Double { width * height }
 
+    public var center: (x: Double, y: Double) { (x + width / 2, y + height / 2) }
+
+    public func contains(_ point: (x: Double, y: Double)) -> Bool {
+        point.x >= x && point.x < x + width && point.y >= y && point.y < y + height
+    }
+
+    /// Apps round sizes, so frames that differ by less than a point count as the same.
+    public func isClose(to other: Rect) -> Bool {
+        abs(x - other.x) < 1 && abs(y - other.y) < 1 && abs(width - other.width) < 1 && abs(height - other.height) < 1
+    }
+
     /// The area inside an equally wide edge on all sides. It is empty if the edges don't fit.
     public func inset(by padding: Double) -> Rect {
         let horizontal = min(padding, width / 2)

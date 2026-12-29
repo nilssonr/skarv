@@ -5,6 +5,7 @@ import SkarvCore
 struct Status {
     var permission: Permission
     var windows = WindowTable()
+    var tiling = Tiler.State.arranging
     var macOS = ProcessInfo.processInfo.operatingSystemVersionString
 
     var text: String {
@@ -15,6 +16,10 @@ struct Status {
         ]
         guard permission == .full else { return lines.joined(separator: "\n") }
 
+        switch tiling {
+        case .arranging: lines.append("Arranging windows: yes")
+        case .paused(let other): lines.append("Arranging windows: no, because \(other) is running")
+        }
         let uncontrolled = windows.uncontrolled
         lines.append("Windows on screen: \(windows.controlledOnScreen.count + uncontrolled.count)")
         if !uncontrolled.isEmpty {
