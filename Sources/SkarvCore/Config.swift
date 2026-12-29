@@ -5,13 +5,14 @@ public struct Config: Equatable, Sendable {
     /// Points at the edges of the screen.
     public var padding = 4.0
     public var floating = FloatingApps()
+    public var minimums = SizeRules()
     public var shortcuts: [Binding] = []
 
     public init() {}
 
     public init(toml text: String) throws(ConfigError) {
         let root = try TOML.parse(text)
-        try root.allowOnly(["layout", "shortcuts", "float"], in: "the file")
+        try root.allowOnly(["layout", "shortcuts", "float", "minimum"], in: "the file")
         if let layout = try root.table("layout") {
             try layout.allowOnly(["gap", "padding"], in: "[layout]")
             gap = try layout.points("gap") ?? gap
@@ -23,6 +24,17 @@ public struct Config: Equatable, Sendable {
                 throw ConfigError(line: rule.line, "[[float]] needs \"app\", with a name or bundle identifier")
             }
             floating.apps.insert(app)
+        }
+        for rule in try root.tables("minimum") {
+            try rule.allowOnly(["app", "width", "height"], in: "[[minimum]]")
+            guard let app = try rule.string("app") else {
+                throw ConfigError(line: rule.line, "[[minimum]] needs \"app\", with a name or bundle identifier")
+            }
+            let (width, height) = (try rule.points("width", upTo: 10_000), try rule.points("height", upTo: 10_000))
+            guard width != nil || height != nil else {
+                throw ConfigError(line: rule.line, "[[minimum]] needs \"width\", \"height\" or both")
+            }
+            minimums.add(Size(width: width ?? 0, height: height ?? 0), for: app)
         }
         if let table = try root.table("shortcuts") { shortcuts = try table.bindings() }
     }
@@ -88,7 +100,7 @@ extension TOML.Table {
         return boolean
     }
 
-    fileprivate func points(_ key: String) throws(ConfigError) -> Double? {
+    fileprivate func points(_ key: String, upTo maximum: Int = 200) throws(ConfigError) -> Double? {
         guard let entry = self[key] else { return nil }
         let points: Double? =
             switch entry.value {
@@ -96,8 +108,8 @@ extension TOML.Table {
             case .decimal(let decimal): decimal
             default: nil
             }
-        guard let points, (0...200).contains(points) else {
-            throw ConfigError(line: entry.line, "\"\(key)\" must be a number from 0 to 200")
+        guard let points, (0...Double(maximum)).contains(points) else {
+            throw ConfigError(line: entry.line, "\"\(key)\" must be a number from 0 to \(maximum)")
         }
         return points
     }

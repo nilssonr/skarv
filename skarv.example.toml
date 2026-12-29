@@ -48,6 +48,15 @@ padding = 4
 # "alt+shift+1" = "move to desktop 1"
 # "alt+shift+2" = "move to desktop 2"
 
+# Windows of these apps get at least this many points when there is room. Use the name of the app or its bundle
+# identifier, and one [[minimum]] for every app. When there isn't enough room for all windows, they overlap. Finder has
+# this minimum unless you set another one, and 0 removes it.
+#
+# [[minimum]]
+# app = "com.apple.finder"
+# width = 600
+# height = 350
+
 # Windows of these apps are never arranged. Use the name of the app or its bundle identifier, and one
 # [[float]] for every app. System Settings always floats.
 #

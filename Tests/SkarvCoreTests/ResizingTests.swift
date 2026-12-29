@@ -68,56 +68,55 @@ struct ResizingTests {
         var tree = row()
         let limits = SizeLimits(gap: 4, minimums: [3: Size(width: 250, height: 0)])
         for _ in 1...10 { tree.resize(1, .east, by: 50, in: area, limits: limits) }
-        #expect(frames(tree)[3]!.width == 250)
-    }
-
-    @Test func aWindowThatIsTooSmallCanOnlyGrow() {
-        var tree = threeWindows()
-        let limits = SizeLimits(gap: 4, minimums: [1: Size(width: 700, height: 0)])
-        tree.resize(1, .west, by: 50, in: area, limits: limits)
-        #expect(frames(tree)[1]!.width == 600)
-        tree.resize(1, .east, by: 50, in: area, limits: limits)
-        #expect(frames(tree)[1]!.width == 650)
-    }
-
-    @Test func aWindowGrowsOnTheSideOfItsSplit() {
-        var tree = threeWindows()
-        tree.grow(3, to: Size(width: 700.5, height: 400), in: area, limits: limits)
-        #expect(frames(tree)[3] == Rect(x: 503, y: 204, width: 701, height: 400))
-        // The others stop it from taking everything.
-        tree.grow(3, to: Size(width: 5000, height: 5000), in: area, limits: limits)
-        #expect(frames(tree)[1]!.width == 100)
-        #expect(frames(tree)[2]!.height == 100)
-    }
-
-    @Test func aWindowGrowsPastItsSplitIfTheOtherSideIsTooSmall() {
-        var tree = row()
-        tree.resize(1, .east, by: 100, in: area, limits: limits)
-        let minimums = [2: Size(width: 290, height: 0), 3: Size(width: 290, height: 0)] as [WindowID: Size]
-        tree.grow(2, to: Size(width: 290, height: 604), in: area, limits: SizeLimits(gap: 4, minimums: [2: minimums[2]!]))
-        #expect(frames(tree).mapValues(\.width) == [1: 700, 2: 290, 3: 206])
-        tree.grow(3, to: Size(width: 290, height: 604), in: area, limits: SizeLimits(gap: 4, minimums: minimums))
-        #expect(frames(tree).mapValues(\.width) == [1: 616, 2: 290, 3: 290])
+        #expect(tree.frames(in: area, gap: 4, minimums: limits.minimums)[3]!.width == 250)
     }
 
     @Test func balancingGivesEqualPlaces() {
         var tree = row(0.8)
-        tree.balance(in: area, limits: limits)
-        let widths = frames(tree).mapValues(\.width)
-        #expect(widths == [1: 400, 2: 398, 3: 398])
+        tree.balance()
+        #expect(frames(tree).mapValues(\.width) == [1: 400, 2: 398, 3: 398])
         var again = tree
-        again.balance(in: area, limits: limits)
+        again.balance()
         #expect(again == tree)
     }
 
-    @Test func balancingLeavesRoomForMinimums() {
-        var tree = row(0.8)
-        tree.balance(in: area, limits: SizeLimits(gap: 4, minimums: [3: Size(width: 700, height: 0)]))
-        #expect(frames(tree)[3]!.width >= 700)
-        #expect(frames(tree)[2]!.width >= 100)
+    // MARK: Minimums
+
+    private func widths(_ tree: LayoutTree, _ minimums: [WindowID: Double]) -> [WindowID: Double] {
+        tree.frames(in: area, gap: 4, minimums: minimums.mapValues { Size(width: $0, height: 0) }).mapValues(\.width)
     }
 
-    /// Whatever happens, the places fill the area, and no window that was large enough gets too small.
+    @Test func aSplitMovesForAWindowThatNeedsMore() {
+        #expect(widths(row(), [:]) == [1: 600, 2: 298, 3: 298])
+        #expect(widths(row(), [1: 700]) == [1: 700, 2: 248, 3: 248])
+        // Windows deeper in the tree make room too.
+        #expect(widths(row(), [2: 400, 3: 400]) == [1: 396, 2: 400, 3: 400])
+        #expect(widths(row(), [2: 450.5]) == [1: 600, 2: 451, 3: 145])
+    }
+
+    @Test func windowsThatNeedMoreThanThereIsShareIt() {
+        let widths = widths(row(), [1: 900, 2: 700, 3: 300])
+        #expect(widths.values.reduce(0, +) + 8 == area.width)
+        #expect(widths[1]! > widths[2]! && widths[2]! > widths[3]!)
+    }
+
+    @Test func aNewWindowIsSplitOffInTheDirectionWhereItFits() {
+        let area = Rect(x: 0, y: 0, width: 1100, height: 1000)
+        var tree = LayoutTree()
+        tree.insert(1, beside: nil, in: area, gap: 4)
+        tree.insert(2, beside: 1, in: area, gap: 4, minimums: [1: Size(width: 600, height: 350), 2: Size(width: 600, height: 350)])
+        #expect(tree.frames(in: area, gap: 4)[2] == Rect(x: 0, y: 502, width: 1100, height: 498))
+    }
+
+    @Test func aLargerFrameStaysInTheArea() {
+        let place = Rect(x: 1000, y: 400, width: 204, height: 204)
+        #expect(place.enlarged(to: Size(width: 100, height: 300), in: area) == Rect(x: 1000, y: 304, width: 204, height: 300))
+        #expect(place.enlarged(to: Size(width: 5000, height: 0), in: area) == Rect(x: 0, y: 400, width: 1204, height: 204))
+        let left = Rect(x: 0, y: 0, width: 200, height: 604)
+        #expect(left.enlarged(to: Size(width: 500, height: 0), in: area) == Rect(x: 0, y: 0, width: 500, height: 604))
+    }
+
+    /// Whatever happens, the places fill the area, and no window gets less than it needs.
     @Test(arguments: 1...30 as ClosedRange<UInt64>)
     func randomChangesKeepTheLimits(seed: UInt64) {
         var state = seed &* 0x9E37_79B9_7F4A_7C15
@@ -131,20 +130,19 @@ struct ResizingTests {
         var tree = LayoutTree((1...7).map { WindowID($0) }, in: area, gap: 4)
         let limits = SizeLimits(gap: 4, minimums: [2: Size(width: 420, height: 260), 5: Size(width: 300, height: 333)])
         for _ in 1...200 {
-            let before = tree.frames(in: area, gap: 4)
             let window = WindowID(random(7) + 1)
             if random(20) == 0 {
-                tree.balance(in: area, limits: limits)
+                tree.balance()
             } else {
                 tree.resize(window, Direction.allCases[random(4)], by: Double(random(300) + 1), in: area, limits: limits)
             }
-            let after = tree.frames(in: area, gap: 4)
+            let after = tree.frames(in: area, gap: 4, minimums: limits.minimums)
             for (id, frame) in after {
-                #expect(frame.width >= min(limits.minimum(of: id, .sideBySide), before[id]!.width))
-                #expect(frame.height >= min(limits.minimum(of: id, .topAndBottom), before[id]!.height))
+                #expect(frame.width >= limits.minimum(of: id, .sideBySide))
+                #expect(frame.height >= limits.minimum(of: id, .topAndBottom))
                 #expect(frame.x >= 0 && frame.y >= 0 && frame.x + frame.width <= 3000 && frame.y + frame.height <= 1684)
             }
-            #expect(tree.windows == [1, 2, 3, 4, 5, 6, 7])
+            #expect(after.count == 7)
         }
     }
 }
