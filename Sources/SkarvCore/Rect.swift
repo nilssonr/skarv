@@ -19,6 +19,15 @@ public enum SplitDirection: Sendable {
 }
 
 extension Rect {
+    public var surface: Double { width * height }
+
+    /// The area inside an equally wide edge on all sides. It is empty if the edges don't fit.
+    public func inset(by padding: Double) -> Rect {
+        let horizontal = min(padding, width / 2)
+        let vertical = min(padding, height / 2)
+        return Rect(x: x + horizontal, y: y + vertical, width: width - 2 * horizontal, height: height - 2 * vertical)
+    }
+
     /// Divides the area in two with a gap between the parts. `ratio` is the first part's share
     /// of the space that is left after the gap.
     ///
