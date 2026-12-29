@@ -7,3 +7,12 @@
 
 // Gives the window number that belongs to an Accessibility window element.
 AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID *windowNumber);
+
+// Desktops and full screen apps are "spaces". Every space has a number.
+int CGSMainConnectionID(void);
+
+// The displays, each with its spaces and the one that is showing.
+CFArrayRef CGSCopyManagedDisplaySpaces(int connection) CF_RETURNS_RETAINED;
+
+// The spaces that the given windows are on. 7 asks for all kinds of spaces.
+CFArrayRef CGSCopySpacesForWindows(int connection, int kinds, CFArrayRef windowNumbers) CF_RETURNS_RETAINED;
