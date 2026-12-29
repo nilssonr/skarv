@@ -21,6 +21,12 @@ public enum SkarvApp {
         // Without a usable file skarv still works, and `skarv status` says what is wrong.
         let tiler = Tiler(tracker: tracker, config: (try? config.get()) ?? Config())
         tracker.onUpdate = { tiler.update() }
+        let shortcuts = Shortcuts((try? config.get())?.shortcuts ?? []) { action in
+            switch action {
+            case .open(let app, let new): AppLauncher.open(app, new: new)
+            }
+        }
+        shortcuts.start()
         let watcher = PermissionWatcher { permission in
             log.notice("Permission: \(String(describing: permission), privacy: .public)")
             permissionWindow.update(for: permission)
@@ -31,7 +37,8 @@ public enum SkarvApp {
 
         try CommandSocket.listen(at: folder.appending(path: "socket")) { words in
             do {
-                return Reply(succeeded: true, text: answer(try Command(words: words), config, watcher, tracker, tiler))
+                return Reply(
+                    succeeded: true, text: answer(try Command(words: words), config, watcher, tracker, tiler, shortcuts))
             } catch {
                 return Reply(succeeded: false, text: "\(error)")
             }
@@ -46,12 +53,21 @@ public enum SkarvApp {
 
     private static func answer(
         _ command: Command, _ config: Result<Config, ConfigFile.Failure>, _ watcher: PermissionWatcher,
-        _ tracker: WindowTracker, _ tiler: Tiler
+        _ tracker: WindowTracker, _ tiler: Tiler, _ shortcuts: Shortcuts
     ) -> String {
         switch command {
         case .status:
             watcher.check()
-            return Status(permission: watcher.permission, config: config, windows: tracker.table, tiling: tiler.state).text
+            var problems = shortcuts.problems.map { "Shortcut \($0)" }
+            for case .open(let app, _) in ((try? config.get())?.shortcuts ?? []).map(\.action) where AppLauncher.find(app) == nil {
+                problems.append("The app \"\(app)\" wasn't found")
+            }
+            if Shortcuts.isSecureInputOn {
+                problems.append("An app has secure input on, for example for a password. Shortcuts may not work until it is off")
+            }
+            return Status(
+                permission: watcher.permission, config: config, problems: problems, windows: tracker.table, tiling: tiler.state
+            ).text
         }
     }
 }

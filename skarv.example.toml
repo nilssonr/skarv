@@ -6,6 +6,15 @@
 gap = 4
 padding = 4
 
+# Shortcuts use cmd, alt, ctrl, lctrl, rctrl and shift, and end with a character, f1 to f20, or a key such as
+# return, space or left. lctrl and rctrl are the left and the right ctrl key.
+#
+# "open" takes the name of an app or its bundle identifier. With new = true it starts another copy, even if the
+# app is running.
+#
+# [shortcuts]
+# "cmd+alt+return" = { open = "Terminal", new = true }
+
 # Windows of these apps are never arranged. Use the name of the app or its bundle identifier, and one
 # [[float]] for every app. System Settings always floats.
 #
