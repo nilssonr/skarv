@@ -8,6 +8,8 @@ final class AppConnection: Thread, @unchecked Sendable {
     enum Report: Sendable {
         case gainedControl([WindowID: WindowTraits])
         case lostControl(WindowID)
+        /// An answer to `askIfClosed`. Nothing is reported if the window is only minimized.
+        case closed(WindowID)
         case failed(Set<WindowID>, ControlFailure)
     }
 
@@ -18,6 +20,7 @@ final class AppConnection: Thread, @unchecked Sendable {
         var places: [WindowID: Rect] = [:]
         /// The window that should get focus. Only the last one matters.
         var focus: WindowID?
+        var maybeClosed: WindowID?
         var runLoop: CFRunLoop?
         var isStopped = false
     }
@@ -68,6 +71,12 @@ final class AppConnection: Thread, @unchecked Sendable {
         wake()
     }
 
+    /// An app can keep a closed window. In the window list it looks the same as a minimized one.
+    func askIfClosed(_ window: WindowID) {
+        shared.withLock { $0.maybeClosed = window }
+        wake()
+    }
+
     /// Focus moved to another app, so an older request must not take it back later.
     func cancelFocus() {
         shared.withLock { $0.focus = nil }
@@ -113,6 +122,17 @@ final class AppConnection: Thread, @unchecked Sendable {
         focusWindow()
         handleRequest()
         placeWindows()
+        checkIfClosed()
+    }
+
+    private func checkIfClosed() {
+        guard let id = shared.withLock({ $0.maybeClosed.take() }), let window = elements[id] else { return }
+        var isMinimized: CFTypeRef?
+        switch AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &isMinimized) {
+        case .invalidUIElement: report(.closed(id))
+        case .success where isMinimized as? Bool == false: report(.closed(id))
+        default: break
+        }
     }
 
     private func focusWindow() {

@@ -19,6 +19,9 @@ final class Tiler {
     private var originals: [WindowID: Rect] = [:]
     private let floating: FloatingApps
     private var bundles: [AppID: String] = [:]
+    private var lastFocused: WindowID?
+    /// The window that gets focus if this one turns out to be closed.
+    private var heir: (closed: WindowID, target: WindowID)?
     private var hiddenSince: [WindowID: Double] = [:]
     private var lastCheck = -Double.infinity
     private var showing: Set<SpaceID> = []
@@ -31,6 +34,7 @@ final class Tiler {
         self.config = config
         floating = config.floating
         layout = Layout(gap: config.gap, padding: config.padding)
+        tracker.onClosed = { [weak self] in self?.closed($0) }
     }
 
     func update() {
@@ -62,6 +66,7 @@ final class Tiler {
         let fullScreen = displays.reduce(into: Set<SpaceID>()) { $0.formUnion($1.fullScreen) }
         let desktops = spaces.mapValues { $0.subtracting(fullScreen) }
         let new = layout.update(screens: screens, windows: windows, spaces: desktops)
+        followFocus(showing: Set(screens.compactMap(\.desktop)))
         // A window can turn out to be a dialog after it got a place, also when its desktop no longer shows. It
         // goes back to where it was.
         let released = originals.filter { id, _ in new[id] == nil && table.controlled[id]?.canBeTiled == false }
@@ -87,6 +92,37 @@ final class Tiler {
         let mustWait = hiddenSince.values.contains { listedAt - $0 < Self.tabChangeTime }
         if mustWait { tracker.compare(after: Self.tabChangeTime) }
         return mustWait
+    }
+
+    // MARK: Focus after closing
+
+    /// macOS leaves the keyboard with an app that closed its last window. Then a neighbor gets focus. This is the
+    /// only time that skarv moves focus on its own.
+    private func followFocus(showing: Set<SpaceID>) {
+        let table = tracker.table
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let hasWindow = table.listed.values.contains { $0.app == front && $0.isOnScreen }
+        if hasWindow {
+            heir = nil
+            lastFocused = focused
+            return
+        }
+        guard let last = lastFocused else { return }
+        lastFocused = nil
+        // It isn't closed if it is on a desktop that no longer shows.
+        let spaces = PrivateMacOS.spaces(of: last)
+        guard spaces.isEmpty || !spaces.isDisjoint(with: showing) else { return }
+        let recent = table.controlledOnScreen.map(\.id)
+        let neighbors = Set(Direction.allCases.compactMap { $0.neighbor(of: last, in: places, recent: recent) })
+        guard let target = recent.first(where: neighbors.contains) else { return }
+        heir = (last, target)
+        tracker.askIfClosed(last)
+    }
+
+    private func closed(_ window: WindowID) {
+        guard let heir, heir.closed == window, focused == nil else { return }
+        self.heir = nil
+        tracker.focus(heir.target)
     }
 
     // MARK: Actions
