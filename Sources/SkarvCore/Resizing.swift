@@ -30,13 +30,16 @@ extension LayoutTree {
         root = root?.movingEdge(of: window, direction.split, by: change, in: area, limits: limits) ?? root
     }
 
-    /// Moves edges so that the window gets at least this size, as far as the other windows allow.
+    /// Moves edges so that the window gets at least this size, as far as the other windows allow. The space comes
+    /// from the closest split first, and from the splits around it if that isn't enough.
     mutating func grow(_ window: WindowID, to size: Size, in area: Rect, limits: SizeLimits) {
+        var limits = limits
+        let known = limits.minimums[window] ?? size
+        limits.minimums[window] = Size(width: max(size.width, known.width), height: max(size.height, known.height))
         for direction in [SplitDirection.sideBySide, .topAndBottom] {
             guard let place = frames(in: area, gap: limits.gap)[window] else { return }
-            let missing = (size.length(direction) - place.length(direction)).rounded(.up)
-            guard missing > 0, let isFirst = root?.isFirst(window, direction) else { continue }
-            root = root?.movingEdge(of: window, direction, by: isFirst ? missing : -missing, in: area, limits: limits) ?? root
+            guard size.length(direction) > place.length(direction) else { continue }
+            root = root?.makingRoom(for: window, direction, in: area, limits: limits)
         }
     }
 
@@ -70,12 +73,23 @@ extension LayoutTree.Node {
         return new == length ? self : .split(own, ratio: new / available, first: first, second: second)
     }
 
-    /// Whether the window is on the first side of the closest split in this direction.
-    fileprivate func isFirst(_ window: WindowID, _ direction: SplitDirection) -> Bool? {
-        guard case .split(let own, _, let first, let second) = self else { return nil }
+    /// Every split around the window gives its side what the windows there need, if the other side can miss it.
+    fileprivate func makingRoom(for window: WindowID, _ direction: SplitDirection, in area: Rect, limits: SizeLimits) -> Self {
+        guard case .split(let own, var ratio, let first, let second) = self else { return self }
         let isFirst = first.windows.contains(window)
-        guard isFirst || second.windows.contains(window) else { return nil }
-        return (isFirst ? first : second).isFirst(window, direction) ?? (own == direction ? isFirst : nil)
+        guard isFirst || second.windows.contains(window) else { return self }
+        let (side, other) = isFirst ? (first, second) : (second, first)
+        if own == direction {
+            let parts = area.split(own, ratio: ratio, gap: limits.gap)
+            let length = (isFirst ? parts.first : parts.second).length(own)
+            let available = parts.first.length(own) + parts.second.length(own)
+            let highest = max(available - other.smallest(own, limits: limits), length)
+            let new = min(max(side.smallestAfterBalancing(own, limits: limits), length), highest)
+            if new > length { ratio = (isFirst ? new : available - new) / available }
+        }
+        let parts = area.split(own, ratio: ratio, gap: limits.gap)
+        let inner = side.makingRoom(for: window, direction, in: isFirst ? parts.first : parts.second, limits: limits)
+        return .split(own, ratio: ratio, first: isFirst ? inner : first, second: isFirst ? second : inner)
     }
 
     /// The length that all windows in here need while the splits keep their ratios.

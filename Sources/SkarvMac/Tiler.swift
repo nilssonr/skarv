@@ -30,7 +30,10 @@ final class Tiler {
     /// example when a sidebar is hidden.
     private var minimums: [WindowID: Size] = [:]
     private var lastResize = -Double.infinity
-    /// Windows that got more space since the last resize. Once is enough, or two windows could take turns.
+    /// The places after the last resize. A busy app can refuse one of them much later.
+    private var resized: [WindowID: Rect] = [:]
+    /// Windows that got more space since the last resize. For a small difference once is enough, or two windows
+    /// could take turns.
     private var grown: Set<WindowID> = []
     private static let resizeTime = 2.0
     private static let settleTime = 0.3
@@ -170,6 +173,7 @@ final class Tiler {
         startResize()
         layout.resize(window, direction, by: points, minimums: minimums, screens: Self.screens(displays))
         update()
+        resized = places
     }
 
     func balance() {
@@ -178,6 +182,7 @@ final class Tiler {
         startResize()
         layout.balance(desktops: PrivateMacOS.spaces(of: window), minimums: minimums, screens: Self.screens(displays))
         update()
+        resized = places
     }
 
     private func startResize() {
@@ -187,9 +192,10 @@ final class Tiler {
         grown = []
     }
 
-    /// An app kept its window larger than its place, so the edge that was moved goes back.
+    /// An app kept its window larger than its place, so the window gets more space.
     private func refused(_ window: WindowID, place: Rect, chosen: Rect) {
-        guard state == .arranging, ProcessInfo.processInfo.systemUptime - lastResize <= Self.resizeTime else { return }
+        let isRecent = ProcessInfo.processInfo.systemUptime - lastResize <= Self.resizeTime
+        guard state == .arranging, isRecent || resized[window] == place else { return }
         let extra = (width: chosen.width - place.width, height: chosen.height - place.height)
         guard extra.width >= 1 || extra.height >= 1 else { return }
         // Terminals round to whole characters. That small difference is no limit.
@@ -198,10 +204,14 @@ final class Tiler {
         if extra.height > 30 { minimum.height = chosen.height }
         minimums[window] = minimum
         // A newer place is on its way, and gets its own answer.
-        guard places[window] == place, grown.insert(window).inserted, let displays = PrivateMacOS.displaySpaces() else { return }
-        layout.grow(
-            window, to: Size(width: chosen.width, height: chosen.height), minimums: minimums, screens: Self.screens(displays))
+        guard places[window] == place, let displays = PrivateMacOS.displaySpaces() else { return }
+        // Other windows never take space below a minimum, so a window can get that again after a neighbor took some.
+        let isFirstTime = grown.insert(window).inserted
+        let size = Size(
+            width: isFirstTime || extra.width > 30 ? chosen.width : 0, height: isFirstTime || extra.height > 30 ? chosen.height : 0)
+        layout.grow(window, to: size, minimums: minimums, screens: Self.screens(displays))
         update()
+        resized = places
     }
 
     private func neighbor(_ direction: Direction) -> (window: WindowID, target: WindowID)? {
@@ -250,6 +260,7 @@ final class Tiler {
         layout = Layout(gap: config.gap, padding: config.padding)
         places = [:]
         originals = [:]
+        resized = [:]
         tracker.cancelPlaces()
     }
 

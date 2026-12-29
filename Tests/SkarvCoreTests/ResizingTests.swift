@@ -90,6 +90,16 @@ struct ResizingTests {
         #expect(frames(tree)[2]!.height == 100)
     }
 
+    @Test func aWindowGrowsPastItsSplitIfTheOtherSideIsTooSmall() {
+        var tree = row()
+        tree.resize(1, .east, by: 100, in: area, limits: limits)
+        let minimums = [2: Size(width: 290, height: 0), 3: Size(width: 290, height: 0)] as [WindowID: Size]
+        tree.grow(2, to: Size(width: 290, height: 604), in: area, limits: SizeLimits(gap: 4, minimums: [2: minimums[2]!]))
+        #expect(frames(tree).mapValues(\.width) == [1: 700, 2: 290, 3: 206])
+        tree.grow(3, to: Size(width: 290, height: 604), in: area, limits: SizeLimits(gap: 4, minimums: minimums))
+        #expect(frames(tree).mapValues(\.width) == [1: 616, 2: 290, 3: 290])
+    }
+
     @Test func balancingGivesEqualPlaces() {
         var tree = row(0.8)
         tree.balance(in: area, limits: limits)

@@ -9,7 +9,7 @@ final class Shortcuts {
     private(set) var problems: [String] = []
     private let bindings: [Binding]
     private let perform: (Action) -> Void
-    private var repeating: Timer?
+    private var repeating: (id: UInt32, timer: Timer)?
     private var registered: [UInt32: (reference: EventHotKeyRef, bindings: [Binding])] = [:]
 
     /// While a password field has the keyboard, macOS may hold back shortcuts.
@@ -84,7 +84,7 @@ final class Shortcuts {
                 let isPressed = GetEventKind(event) == UInt32(kEventHotKeyPressed)
                 let shortcuts = Unmanaged<Shortcuts>.fromOpaque(context).takeUnretainedValue()
                 MainActor.assumeIsolated {
-                    if isPressed { shortcuts.pressed(number, eventModifiers) } else { shortcuts.stopRepeating() }
+                    if isPressed { shortcuts.pressed(number, eventModifiers) } else { shortcuts.released(number) }
                 }
                 return noErr
             }, kinds.count, kinds, Unmanaged.passRetained(self).toOpaque(), nil)
@@ -102,11 +102,17 @@ final class Shortcuts {
         }
         SkarvApp.log.debug("Shortcut \(binding.text, privacy: .public)")
         perform(binding.action)
-        if binding.action.repeats { startRepeating(binding) }
+        // Without a modifier there is no way to notice that a release was missed, and it would never stop.
+        if binding.action.repeats, !binding.shortcut.modifiers.isEmpty { startRepeating(binding, id) }
+    }
+
+    /// The next shortcut can be pressed before the keys of the one before are up.
+    private func released(_ id: UInt32) {
+        if repeating?.id == id { stopRepeating() }
     }
 
     /// macOS repeats a key that is held for typing, but not a shortcut. This uses the user's speed for typing.
-    private func startRepeating(_ binding: Binding) {
+    private func startRepeating(_ binding: Binding, _ id: UInt32) {
         let timer = Timer(
             fire: Date(timeIntervalSinceNow: NSEvent.keyRepeatDelay), interval: max(NSEvent.keyRepeatInterval, 0.03), repeats: true
         ) { [weak self] _ in
@@ -121,11 +127,11 @@ final class Shortcuts {
             }
         }
         RunLoop.main.add(timer, forMode: .common)
-        repeating = timer
+        repeating = (id, timer)
     }
 
     private func stopRepeating() {
-        repeating?.invalidate()
+        repeating?.timer.invalidate()
         repeating = nil
     }
 
