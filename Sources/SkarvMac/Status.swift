@@ -4,7 +4,7 @@ import SkarvCore
 /// The text of `skarv status`.
 struct Status {
     var permission: Permission
-    var config: Result<Config, ConfigFile.Failure>
+    var config: LoadedConfig
     var problems: [String] = []
     var windows = WindowTable()
     var tiling = Tiler.State.arranging
@@ -37,10 +37,8 @@ struct Status {
     }
 
     private var configText: String {
-        switch config {
-        case .success(let config): "in use, with \(config.shortcuts.count) shortcuts"
-        case .failure(let failure): "using the default settings, because \(failure)"
-        }
+        guard let failure = config.failure else { return "in use, with \(config.config.shortcuts.count) shortcuts" }
+        return "using the \(config.isFromFile ? "settings from before the last change" : "default settings"), because \(failure)"
     }
 
     private var permissionText: String {

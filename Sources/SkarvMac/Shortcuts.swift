@@ -7,7 +7,7 @@ import SkarvCore
 final class Shortcuts {
     /// Shortcuts that don't work, with the reason.
     private(set) var problems: [String] = []
-    private let bindings: [Binding]
+    private var bindings: [Binding]
     private let perform: (Action) -> Void
     private var repeating: (id: UInt32, timer: Timer)?
     private var registered: [UInt32: (reference: EventHotKeyRef, bindings: [Binding])] = [:]
@@ -21,7 +21,6 @@ final class Shortcuts {
     }
 
     func start() {
-        guard !bindings.isEmpty else { return }
         installHandler()
         register()
         // Another layout can have the characters on other keys. AppKit can hold these notifications back once
@@ -30,6 +29,12 @@ final class Shortcuts {
             self, selector: #selector(register),
             name: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil,
             suspensionBehavior: .deliverImmediately)
+    }
+
+    func use(_ new: [Binding]) {
+        guard new != bindings else { return }
+        bindings = new
+        register()
     }
 
     @objc private func register() {

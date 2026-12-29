@@ -13,8 +13,10 @@ struct StatusTests {
         ])
         windows.gainedControl(of: [8: WindowTraits(isStandard: true, isResizable: true)])
         windows.failed([7], .timedOut)
+        var config = LoadedConfig()
+        config.take(.success(Config()))
         #expect(
-            Status(permission: .full, config: .success(Config()), problems: ["A shortcut"], windows: windows, macOS: "27.3").text == """
+            Status(permission: .full, config: config, problems: ["A shortcut"], windows: windows, macOS: "27.3").text == """
                 skarv \(skarvVersion) is running
                 macOS: 27.3
                 Permission: full access
@@ -25,5 +27,15 @@ struct StatusTests {
                 Not under control: 1
                   Mail, window 7, 1800x88: the app doesn't answer
                 """)
+    }
+
+    @Test func saysWhichSettingsAreUsedAfterAMistake() {
+        var config = LoadedConfig()
+        config.take(.failure(.unreadable(path: "skarv.toml", reason: "no")))
+        #expect(Status(permission: .none, config: config).text.contains("Config: using the default settings, because skarv.toml"))
+        config.take(.success(Config()))
+        config.take(.failure(.unreadable(path: "skarv.toml", reason: "no")))
+        let text = Status(permission: .none, config: config).text
+        #expect(text.contains("Config: using the settings from before the last change, because skarv.toml"))
     }
 }
