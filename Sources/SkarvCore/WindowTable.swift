@@ -41,7 +41,8 @@ public struct WindowTable: Sendable {
     private var frontToBack: [WindowID] = []
     private var failures: [WindowID: ControlFailure] = [:]
     private var retries: [WindowID: Retry] = [:]
-    private var firstSeen: [WindowID: Double] = [:]
+    /// When the last question was asked before the window was controlled. An app can take long to answer.
+    private var recheckStart: [WindowID: Double] = [:]
 
     /// Some apps say what kind of window it is only a moment after it opened.
     private static let recheckTime = 1.25
@@ -55,7 +56,7 @@ public struct WindowTable: Sendable {
         controlled = controlled.filter { listed[$0.key] != nil }
         failures = failures.filter { listed[$0.key] != nil }
         retries = retries.filter { listed[$0.key]?.isOnScreen == true }
-        firstSeen = firstSeen.filter { listed[$0.key] != nil }
+        recheckStart = recheckStart.filter { listed[$0.key] != nil }
     }
 
     public mutating func gainedControl(of windows: [WindowID: WindowTraits]) {
@@ -80,16 +81,22 @@ public struct WindowTable: Sendable {
     /// after they are controlled, in case the first answer was too early.
     public mutating func windowsToAskAbout(at time: Double) -> [AppID: Set<WindowID>] {
         var result: [AppID: Set<WindowID>] = [:]
-        for window in listed.values where window.isOnScreen {
-            let seen = firstSeen[window.id] ?? time
-            firstSeen[window.id] = seen
+        for window in listed.values {
+            guard window.isOnScreen else {
+                // Its app isn't asked now, so the time starts again when the window is back.
+                if let start = recheckStart[window.id], time - start <= Self.recheckTime { recheckStart[window.id] = time }
+                continue
+            }
             if controlled[window.id] != nil {
-                if time - seen <= Self.recheckTime { result[window.app, default: []].insert(window.id) }
+                let start = recheckStart[window.id] ?? time
+                recheckStart[window.id] = start
+                if time - start <= Self.recheckTime { result[window.app, default: []].insert(window.id) }
                 continue
             }
             var retry = retries[window.id] ?? Retry()
             guard retry.isDue(at: time) else { continue }
             retries[window.id] = retry
+            recheckStart[window.id] = time
             result[window.app, default: []].insert(window.id)
         }
         return result

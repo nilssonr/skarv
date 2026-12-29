@@ -167,8 +167,9 @@ final class AppConnection: Thread, @unchecked Sendable {
             case .success(let traits):
                 gained[id] = traits
             case .failure(let error):
-                // Ask for the element again next time, because this one may be out of date.
-                elements[id] = nil
+                // Ask for the element again next time, because this one may be out of date. A busy app says
+                // nothing about that, and it may not name the window again.
+                if error.code != .cannotComplete { elements[id] = nil }
                 missing.insert(id)
                 failure = ControlFailure(error.code)
             }

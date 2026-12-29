@@ -56,9 +56,10 @@ final class Tiler {
         let fullScreen = displays.reduce(into: Set<SpaceID>()) { $0.formUnion($1.fullScreen) }
         let desktops = spaces.mapValues { $0.subtracting(fullScreen) }
         let new = layout.update(screens: screens, windows: windows, spaces: desktops)
-        guard new != places else { return }
-        // A window can turn out to be a dialog after it got a place. It goes back to where it was.
-        let released = originals.filter { id, _ in places[id] != nil && new[id] == nil && table.controlled[id]?.canBeTiled == false }
+        // A window can turn out to be a dialog after it got a place, also when its desktop no longer shows. It
+        // goes back to where it was.
+        let released = originals.filter { id, _ in new[id] == nil && table.controlled[id]?.canBeTiled == false }
+        guard new != places || !released.isEmpty else { return }
         for window in windows where places[window.id] == nil && originals[window.id] == nil { originals[window.id] = window.frame }
         originals = originals.filter { table.listed[$0.key] != nil && released[$0.key] == nil }
         // Also puts back windows that were moved by hand since the last change.
@@ -68,10 +69,11 @@ final class Tiler {
     }
 
     private func isFloating(_ window: ListedWindow) -> Bool {
-        if bundles[window.app] == nil {
-            bundles[window.app] = NSRunningApplication(processIdentifier: window.app)?.bundleIdentifier ?? ""
+        // An app that macOS doesn't know yet is looked up again next time. Some programs have no identifier.
+        if bundles[window.app] == nil, let app = NSRunningApplication(processIdentifier: window.app) {
+            bundles[window.app] = app.bundleIdentifier ?? (app.isFinishedLaunching ? "" : nil)
         }
-        return floating.contains(name: window.appName, bundle: bundles[window.app]!)
+        return floating.contains(name: window.appName, bundle: bundles[window.app] ?? "")
     }
 
     /// While the desktop is changing, and in Mission Control, macOS also lists windows of other desktops, and
