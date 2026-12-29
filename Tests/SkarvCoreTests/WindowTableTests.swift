@@ -22,8 +22,31 @@ struct WindowTableTests {
         #expect(table.windowsToAskAbout(at: 0.1).isEmpty)
         #expect(!table.windowsToAskAbout(at: 0.25).isEmpty)
         table.gainedControl(of: [1: normal])
+        // A new window can change what it says about itself, so it is asked again for a moment.
+        #expect(table.windowsToAskAbout(at: 1) == [1: [1]])
+        #expect(table.windowsToAskAbout(at: 1.75).isEmpty)
         #expect(table.windowsToAskAbout(at: 10).isEmpty)
         #expect(table.uncontrolled.isEmpty)
+    }
+
+    @Test mutating func asksAgainAfterALateFirstAnswer() {
+        table.update([window(1)])
+        #expect(!table.windowsToAskAbout(at: 0).isEmpty)
+        #expect(!table.windowsToAskAbout(at: 5).isEmpty)
+        table.gainedControl(of: [1: normal])
+        #expect(table.windowsToAskAbout(at: 5.25) == [1: [1]])
+        #expect(table.windowsToAskAbout(at: 6.5).isEmpty)
+    }
+
+    @Test mutating func finishesAskingAgainWhenAWindowIsBackOnScreen() {
+        table.update([window(1)])
+        #expect(!table.windowsToAskAbout(at: 0).isEmpty)
+        table.gainedControl(of: [1: normal])
+        table.update([window(1, onScreen: false)])
+        for time in stride(from: 0.25, through: 5, by: 0.25) { #expect(table.windowsToAskAbout(at: time).isEmpty) }
+        table.update([window(1)])
+        #expect(table.windowsToAskAbout(at: 5.25) == [1: [1]])
+        #expect(table.windowsToAskAbout(at: 6.5).isEmpty)
     }
 
     @Test mutating func asksLessOftenAfterAWhileButNeverStops() {

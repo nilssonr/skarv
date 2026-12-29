@@ -16,8 +16,19 @@ extension AXUIElement {
         guard [.success, .noValue, .attributeUnsupported].contains(sizeError) else {
             return .failure(AccessibilityError(code: sizeError))
         }
+        // Panels for opening and saving say that they are normal windows, but they have fixed identifiers.
+        var identifier: CFTypeRef?
+        let identifierError = AXUIElementCopyAttributeValue(self, kAXIdentifierAttribute as CFString, &identifier)
+        if identifierError == .cannotComplete { return .failure(AccessibilityError(code: identifierError)) }
+        let isFilePanel = ["open-panel", "save-panel"].contains(identifier as? String)
+        // A full screen window may have a fixed size for now, but it can be resized when it comes back.
+        var isFullScreen: CFTypeRef?
+        let fullScreenError = AXUIElementCopyAttributeValue(self, "AXFullScreen" as CFString, &isFullScreen)
+        if fullScreenError == .cannotComplete { return .failure(AccessibilityError(code: fullScreenError)) }
         return .success(
-            WindowTraits(isStandard: subrole as? String == kAXStandardWindowSubrole, isResizable: canResize.boolValue))
+            WindowTraits(
+                isStandard: subrole as? String == kAXStandardWindowSubrole && !isFilePanel,
+                isResizable: canResize.boolValue || isFullScreen as? Bool == true))
     }
 
     /// Moves and resizes the window, and checks the result. An app may choose another size, for example
@@ -28,10 +39,15 @@ extension AXUIElement {
         if error == .cannotComplete || error == .invalidUIElement { return error }
         // A full screen window has a Space of its own, and macOS decides its size.
         if isFullScreen as? Bool == true { return .success }
+        // A window can have become a dialog with a fixed size. It can still be moved.
+        var canResize = DarwinBoolean(false)
+        let sizeError = AXUIElementIsAttributeSettable(self, kAXSizeAttribute as CFString, &canResize)
+        guard [.success, .noValue, .attributeUnsupported].contains(sizeError) else { return sizeError }
+        let writes = canResize.boolValue ? [setSize, setPosition, setSize] : [setPosition]
         for _ in 1...3 {
             // The size goes first, because macOS keeps a window that is too large from moving to an edge. It
             // goes last too, because the size that is possible can depend on the position.
-            for write in [setSize, setPosition, setSize] {
+            for write in writes {
                 let error = write(frame)
                 guard error == .success else { return error }
             }
