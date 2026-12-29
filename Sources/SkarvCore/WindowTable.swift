@@ -16,6 +16,11 @@ public struct ListedWindow: Equatable, Sendable {
         self.frame = frame
         self.isOnScreen = isOnScreen
     }
+
+    /// macOS doesn't tell which windows are tabs of each other, but they have the same app and frame.
+    public func isAnotherTab(of other: ListedWindow) -> Bool {
+        id != other.id && app == other.app && frame.isClose(to: other.frame)
+    }
 }
 
 /// Why skarv can't control a window. These are kept apart, because a busy app is not the same as an app
@@ -32,37 +37,44 @@ public enum ControlFailure: Equatable, Sendable {
 /// when the system no longer lists it, never because an app didn't answer.
 public struct WindowTable: Sendable {
     public private(set) var listed: [WindowID: ListedWindow] = [:]
-    public private(set) var controlled: Set<WindowID> = []
+    public private(set) var controlled: [WindowID: WindowTraits] = [:]
+    private var frontToBack: [WindowID] = []
     private var failures: [WindowID: ControlFailure] = [:]
     private var retries: [WindowID: Retry] = [:]
 
     public init() {}
 
-    /// Takes over a new window list.
+    /// Takes over a new window list, which goes from front to back.
     public mutating func update(_ windows: [ListedWindow]) {
         listed = Dictionary(windows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        controlled.formIntersection(listed.keys)
+        frontToBack = windows.map(\.id)
+        controlled = controlled.filter { listed[$0.key] != nil }
         failures = failures.filter { listed[$0.key] != nil }
         retries = retries.filter { listed[$0.key]?.isOnScreen == true }
     }
 
-    public mutating func gainedControl(of windows: Set<WindowID>) {
-        controlled.formUnion(windows.intersection(listed.keys))
-        for id in windows {
+    public mutating func gainedControl(of windows: [WindowID: WindowTraits]) {
+        for (id, traits) in windows where listed[id] != nil {
+            controlled[id] = traits
             failures[id] = nil
             retries[id] = nil
         }
     }
 
+    /// An app no longer accepts what skarv had for a window, so ask again.
+    public mutating func lostControl(of window: WindowID) {
+        controlled[window] = nil
+    }
+
     public mutating func failed(_ windows: Set<WindowID>, _ failure: ControlFailure) {
-        for id in windows where listed[id] != nil && !controlled.contains(id) { failures[id] = failure }
+        for id in windows where listed[id] != nil && controlled[id] == nil { failures[id] = failure }
     }
 
     /// The windows on screen that skarv should ask their apps about now. Each one is asked about again
     /// until it is controlled: quickly at first, then less often.
     public mutating func windowsToAskAbout(at time: Double) -> [AppID: Set<WindowID>] {
         var result: [AppID: Set<WindowID>] = [:]
-        for window in listed.values where window.isOnScreen && !controlled.contains(window.id) {
+        for window in listed.values where window.isOnScreen && controlled[window.id] == nil {
             var retry = retries[window.id] ?? Retry()
             guard retry.isDue(at: time) else { continue }
             retries[window.id] = retry
@@ -74,13 +86,14 @@ public struct WindowTable: Sendable {
     /// Windows on screen that aren't controlled, with the reason if there is one yet.
     public var uncontrolled: [(window: ListedWindow, failure: ControlFailure?)] {
         listed.values
-            .filter { $0.isOnScreen && !controlled.contains($0.id) }
+            .filter { $0.isOnScreen && controlled[$0.id] == nil }
             .sorted { ($0.appName, $0.id) < ($1.appName, $1.id) }
             .map { ($0, failures[$0.id]) }
     }
 
+    /// From front to back.
     public var controlledOnScreen: [ListedWindow] {
-        listed.values.filter { $0.isOnScreen && controlled.contains($0.id) }.sorted { $0.id < $1.id }
+        frontToBack.compactMap { listed[$0] }.filter { $0.isOnScreen && controlled[$0.id] != nil }
     }
 }
 

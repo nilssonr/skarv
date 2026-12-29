@@ -11,6 +11,8 @@ final class WindowTracker {
     private(set) var table = WindowTable()
     private var connections: [AppID: AppConnection] = [:]
     private var timer: Timer?
+    /// Called after every comparison, and when skarv gained control of windows.
+    var onUpdate: () -> Void = {}
 
     func start() {
         guard timer == nil else { return }
@@ -47,6 +49,18 @@ final class WindowTracker {
         for (app, wanted) in table.windowsToAskAbout(at: ProcessInfo.processInfo.systemUptime) {
             connection(to: app).ask(for: wanted, existing: Set(windowsByApp[app, default: []].map(\.id)))
         }
+        onUpdate()
+    }
+
+    func place(_ places: [WindowID: Rect]) {
+        for (app, group) in Dictionary(grouping: places, by: { table.listed[$0.key]?.app }) {
+            guard let app else { continue }
+            connections[app]?.place(Dictionary(uniqueKeysWithValues: group.map { ($0.key, $0.value) }))
+        }
+    }
+
+    func cancelPlaces() {
+        for connection in connections.values { connection.cancelPlaces() }
     }
 
     private func connection(to app: AppID) -> AppConnection {
@@ -67,7 +81,10 @@ final class WindowTracker {
         case .gainedControl(let windows):
             let before = table.controlled
             table.gainedControl(of: windows)
-            for id in table.controlled.subtracting(before) { SkarvApp.log.debug("Found window \(id)") }
+            for id in table.controlled.keys where before[id] == nil { SkarvApp.log.debug("Found window \(id)") }
+            onUpdate()
+        case .lostControl(let window):
+            table.lostControl(of: window)
         case .failed(let windows, let failure):
             table.failed(windows, failure)
         }

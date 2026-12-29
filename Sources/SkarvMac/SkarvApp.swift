@@ -4,7 +4,7 @@ import os
 
 @MainActor
 public enum SkarvApp {
-    static let log = Logger(subsystem: "dev.robinnilsson.skarv", category: "app")
+    nonisolated static let log = Logger(subsystem: "dev.robinnilsson.skarv", category: "app")
     public nonisolated static let folder = URL.applicationSupportDirectory.appending(path: "skarv")
 
     /// Runs skarv in the background until it is told to quit.
@@ -16,6 +16,8 @@ public enum SkarvApp {
 
         let permissionWindow = PermissionWindow()
         let tracker = WindowTracker()
+        let tiler = Tiler(tracker: tracker)
+        tracker.onUpdate = { tiler.update() }
         let watcher = PermissionWatcher { permission in
             log.notice("Permission: \(String(describing: permission), privacy: .public)")
             permissionWindow.update(for: permission)
@@ -26,7 +28,7 @@ public enum SkarvApp {
 
         try CommandSocket.listen(at: folder.appending(path: "socket")) { words in
             do {
-                return Reply(succeeded: true, text: answer(try Command(words: words), watcher, tracker))
+                return Reply(succeeded: true, text: answer(try Command(words: words), watcher, tracker, tiler))
             } catch {
                 return Reply(succeeded: false, text: "\(error)")
             }
@@ -39,11 +41,13 @@ public enum SkarvApp {
         withExtendedLifetime((lock, watcher, delegate)) { app.run() }
     }
 
-    private static func answer(_ command: Command, _ watcher: PermissionWatcher, _ tracker: WindowTracker) -> String {
+    private static func answer(
+        _ command: Command, _ watcher: PermissionWatcher, _ tracker: WindowTracker, _ tiler: Tiler
+    ) -> String {
         switch command {
         case .status:
             watcher.check()
-            return Status(permission: watcher.permission, windows: tracker.table).text
+            return Status(permission: watcher.permission, windows: tracker.table, tiling: tiler.state).text
         }
     }
 }

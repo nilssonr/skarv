@@ -4,6 +4,7 @@ import Testing
 
 struct WindowTableTests {
     var table = WindowTable()
+    let normal = WindowTraits(isStandard: true, isResizable: true)
 
     private func window(_ id: WindowID, app: AppID = 1, onScreen: Bool = true) -> ListedWindow {
         ListedWindow(
@@ -20,7 +21,7 @@ struct WindowTableTests {
         #expect(!table.windowsToAskAbout(at: 0).isEmpty)
         #expect(table.windowsToAskAbout(at: 0.1).isEmpty)
         #expect(!table.windowsToAskAbout(at: 0.25).isEmpty)
-        table.gainedControl(of: [1])
+        table.gainedControl(of: [1: normal])
         #expect(table.windowsToAskAbout(at: 10).isEmpty)
         #expect(table.uncontrolled.isEmpty)
     }
@@ -34,20 +35,20 @@ struct WindowTableTests {
 
     @Test mutating func aFailureKeepsTheWindowsThatAreControlled() {
         table.update([window(1), window(2)])
-        table.gainedControl(of: [1])
+        table.gainedControl(of: [1: normal])
         table.failed([1, 2], .timedOut)
-        #expect(table.controlled == [1])
+        #expect(Set(table.controlled.keys) == [1])
         #expect(table.uncontrolled.map(\.window.id) == [2])
         #expect(table.uncontrolled.first?.failure == .timedOut)
     }
 
     @Test mutating func forgetsAWindowOnlyWhenTheSystemDoes() {
         table.update([window(1), window(2)])
-        table.gainedControl(of: [1, 2])
+        table.gainedControl(of: [1: normal, 2: normal])
         table.update([window(1, onScreen: false)])
-        #expect(table.controlled == [1])
+        #expect(Set(table.controlled.keys) == [1])
         #expect(table.controlledOnScreen.isEmpty)
-        table.gainedControl(of: [2])
-        #expect(table.controlled == [1])
+        table.gainedControl(of: [2: normal])
+        #expect(Set(table.controlled.keys) == [1])
     }
 }

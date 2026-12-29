@@ -6,13 +6,16 @@ import Synchronization
 /// up itself. Accessibility elements never leave the thread. Only window numbers do.
 final class AppConnection: Thread, @unchecked Sendable {
     enum Report: Sendable {
-        case gainedControl(Set<WindowID>)
+        case gainedControl([WindowID: WindowTraits])
+        case lostControl(WindowID)
         case failed(Set<WindowID>, ControlFailure)
     }
 
     private struct Shared {
         /// Requests that wait for a busy app are merged into one, so that they don't build up a queue.
         var request: Request?
+        /// Where windows should go. A newer place for a window replaces one that wasn't used yet.
+        var places: [WindowID: Rect] = [:]
         var runLoop: CFRunLoop?
         var isStopped = false
     }
@@ -32,6 +35,9 @@ final class AppConnection: Thread, @unchecked Sendable {
     private var element: AXUIElement!
     private var observer: AXObserver?
     private var source: CFRunLoopSource!
+    private var mustTryAgain = false
+    /// Kept until the app accepts that it is turned on again.
+    private var pausedUI: EnhancedUI?
 
     init(id: UUID, app: AppID, report: @escaping @Sendable (Report) -> Void) {
         self.id = id
@@ -48,6 +54,16 @@ final class AppConnection: Thread, @unchecked Sendable {
             $0.request = Request(wanted: wanted.union(waiting).intersection(existing), existing: existing)
         }
         wake()
+    }
+
+    func place(_ places: [WindowID: Rect]) {
+        shared.withLock { $0.places.merge(places) { _, new in new } }
+        wake()
+    }
+
+    /// Forgets places that weren't used yet, for example because the app is busy.
+    func cancelPlaces() {
+        shared.withLock { $0.places = [:] }
     }
 
     func stop() {
@@ -67,17 +83,68 @@ final class AppConnection: Thread, @unchecked Sendable {
         element = AXUIElementCreateApplication(app)
         var context = CFRunLoopSourceContext()
         context.info = Unmanaged.passUnretained(self).toOpaque()
-        context.perform = { Unmanaged<AppConnection>.fromOpaque($0!).takeUnretainedValue().handleRequest() }
+        context.perform = { Unmanaged<AppConnection>.fromOpaque($0!).takeUnretainedValue().work() }
         source = CFRunLoopSourceCreate(nil, 0, &context)
         CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .defaultMode)
         shared.withLock { $0.runLoop = CFRunLoopGetCurrent() }
 
-        handleRequest()
+        work()
         while !shared.withLock({ $0.isStopped }) {
-            CFRunLoopRunInMode(.defaultMode, .infinity, true)
+            let result = CFRunLoopRunInMode(.defaultMode, mustTryAgain ? 0.1 : .infinity, true)
+            if result == .timedOut { work() }
         }
         shared.withLock { $0.runLoop = nil }
         CFRunLoopSourceInvalidate(source)
+    }
+
+    private func work() {
+        handleRequest()
+        placeWindows()
+    }
+
+    private func placeWindows() {
+        mustTryAgain = false
+        let hasPlaces = shared.withLock { !$0.places.isEmpty }
+        guard hasPlaces || pausedUI != nil else { return }
+        if hasPlaces && pausedUI == nil { pausedUI = EnhancedUI.pause(for: element) }
+        defer {
+            if let paused = pausedUI {
+                if paused.resume() { pausedUI = nil } else { mustTryAgain = true }
+            }
+        }
+        // One at a time, so that a newer place that arrives in between is used right away.
+        while let (id, place) = shared.withLock({ $0.isStopped ? nil : $0.places.first }) {
+            switch setFrame(place, of: id) {
+            case .success: break
+            case .cannotComplete:
+                // The app is busy. The place stays, unless it is replaced or cancelled.
+                mustTryAgain = true
+                return
+            case .invalidUIElement:
+                elements[id] = nil
+                report(.lostControl(id))
+            case let error:
+                SkarvApp.log.error("Window \(id) can't be placed: Accessibility error \(error.rawValue)")
+            }
+            shared.withLock { if $0.places[id] == place { $0.places[id] = nil } }
+        }
+    }
+
+    /// Asks the app for the window once more if its element is missing or out of date. The window would
+    /// otherwise lose its place in the layout. Gives `invalidUIElement` if the app doesn't name it.
+    private func setFrame(_ place: Rect, of id: WindowID) -> AXError {
+        if let window = elements[id] {
+            let error = window.setFrame(place)
+            guard error == .invalidUIElement else { return error }
+        }
+        switch readWindows() {
+        case .success(let found):
+            guard let window = found[id] else { return .invalidUIElement }
+            elements[id] = window
+            return window.setFrame(place)
+        case .failure(let error):
+            return error.code
+        }
     }
 
     private func handleRequest() {
@@ -94,7 +161,19 @@ final class AppConnection: Thread, @unchecked Sendable {
             }
             missing.subtract(elements.keys)
         }
-        report(.gainedControl(request.wanted.subtracting(missing)))
+        var gained: [WindowID: WindowTraits] = [:]
+        for id in request.wanted.subtracting(missing) {
+            switch elements[id]!.traits() {
+            case .success(let traits):
+                gained[id] = traits
+            case .failure(let error):
+                // Ask for the element again next time, because this one may be out of date.
+                elements[id] = nil
+                missing.insert(id)
+                failure = ControlFailure(error.code)
+            }
+        }
+        report(.gainedControl(gained))
         if !missing.isEmpty { report(.failed(missing, failure)) }
     }
 
@@ -134,8 +213,9 @@ final class AppConnection: Thread, @unchecked Sendable {
     private func windowOpened(_ window: AXUIElement) {
         // If this fails, the comparison with the window list finds the window.
         guard let id = try? PrivateMacOS.windowNumber(of: window) else { return }
+        guard case .success(let traits) = window.traits() else { return }
         elements[id] = window
-        report(.gainedControl([id]))
+        report(.gainedControl([id: traits]))
     }
 }
 
