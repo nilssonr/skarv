@@ -33,7 +33,12 @@ final class WindowTracker {
     }
 
     private func compare() {
-        table.update(WindowList.read().filter { $0.app != getpid() })
+        guard let windows = WindowList.read() else {
+            // Not the same as a list without windows, which would drop every window from the table.
+            SkarvApp.log.error("macOS didn't give the window list")
+            return
+        }
+        table.update(windows.filter { $0.app != getpid() })
         let windowsByApp = Dictionary(grouping: table.listed.values, by: \.app)
         for (app, connection) in connections where windowsByApp[app] == nil {
             connection.stop()
@@ -46,16 +51,18 @@ final class WindowTracker {
 
     private func connection(to app: AppID) -> AppConnection {
         if let connection = connections[app] { return connection }
-        let connection = AppConnection(app: app) { [weak self] report in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.handle(report) } }
+        let id = UUID()
+        let connection = AppConnection(id: id, app: app) { [weak self] report in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.handle(report, from: id, of: app) } }
         }
         connections[app] = connection
         connection.start()
         return connection
     }
 
-    private func handle(_ report: AppConnection.Report) {
-        guard timer != nil else { return }
+    private func handle(_ report: AppConnection.Report, from connection: UUID, of app: AppID) {
+        // A connection that was stopped can still have a report on its way.
+        guard connections[app]?.id == connection else { return }
         switch report {
         case .gainedControl(let windows):
             let before = table.controlled

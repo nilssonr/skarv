@@ -11,7 +11,7 @@ final class AppConnection: Thread, @unchecked Sendable {
     }
 
     private struct Shared {
-        /// Only the newest request matters, so a busy app doesn't build up a queue.
+        /// Requests that wait for a busy app are merged into one, so that they don't build up a queue.
         var request: Request?
         var runLoop: CFRunLoop?
         var isStopped = false
@@ -22,6 +22,7 @@ final class AppConnection: Thread, @unchecked Sendable {
         var existing: Set<WindowID>
     }
 
+    let id: UUID
     private let app: AppID
     private let report: @Sendable (Report) -> Void
     private let shared = Mutex(Shared())
@@ -32,7 +33,8 @@ final class AppConnection: Thread, @unchecked Sendable {
     private var observer: AXObserver?
     private var source: CFRunLoopSource!
 
-    init(app: AppID, report: @escaping @Sendable (Report) -> Void) {
+    init(id: UUID, app: AppID, report: @escaping @Sendable (Report) -> Void) {
+        self.id = id
         self.app = app
         self.report = report
         super.init()
@@ -41,7 +43,10 @@ final class AppConnection: Thread, @unchecked Sendable {
 
     /// Asks for control of windows. `existing` are all windows the app has, so that others can be forgotten.
     func ask(for wanted: Set<WindowID>, existing: Set<WindowID>) {
-        shared.withLock { $0.request = Request(wanted: wanted, existing: existing) }
+        shared.withLock {
+            let waiting = $0.request?.wanted ?? []
+            $0.request = Request(wanted: wanted.union(waiting).intersection(existing), existing: existing)
+        }
         wake()
     }
 

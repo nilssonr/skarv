@@ -26,4 +26,9 @@ final class InstanceLock {
             throw errno == EWOULDBLOCK ? Failure.alreadyRunning : Failure.system(code: errno, path: url.path)
         }
     }
+
+    deinit {
+        // Closing the file isn't enough: a program that is being started has a copy of it for a moment.
+        flock(file.fileDescriptor, LOCK_UN)
+    }
 }

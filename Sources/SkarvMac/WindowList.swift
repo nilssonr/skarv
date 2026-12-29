@@ -4,9 +4,10 @@ import SkarvCore
 
 /// The system's own list of windows. It is complete and doesn't depend on whether apps answer.
 enum WindowList {
-    static func read() -> [ListedWindow] {
+    /// Gives nil when macOS doesn't return a list.
+    static func read() -> [ListedWindow]? {
         guard let list = CGWindowListCopyWindowInfo([.excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
-            return []
+            return nil
         }
         return list.compactMap(window)
     }
@@ -18,12 +19,13 @@ enum WindowList {
             let id = info[kCGWindowNumber as String] as? WindowID,
             let app = info[kCGWindowOwnerPID as String] as? AppID,
             let bounds = info[kCGWindowBounds as String] as? NSDictionary,
-            let frame = CGRect(dictionaryRepresentation: bounds),
-            (info[kCGWindowAlpha as String] as? Double ?? 1) > 0
+            let frame = CGRect(dictionaryRepresentation: bounds)
         else { return nil }
+        // A transparent window still exists, so it stays in the list, but nobody can see it.
+        let isVisible = (info[kCGWindowAlpha as String] as? Double ?? 1) > 0
         return ListedWindow(
             id: id, app: app, appName: info[kCGWindowOwnerName as String] as? String ?? "app \(app)", frame: Rect(frame),
-            isOnScreen: info[kCGWindowIsOnscreen as String] as? Bool ?? false)
+            isOnScreen: isVisible && info[kCGWindowIsOnscreen as String] as? Bool ?? false)
     }
 }
 
