@@ -70,13 +70,17 @@ final class Tiler {
         tracker.place(wrong.merging(released) { place, _ in place })
     }
 
-    /// When another tab is selected, no tab is on screen for a few milliseconds. The old one still exists, but it
-    /// isn't on any desktop. Wait a moment before its place is given away, because the new tab should get it.
+    /// When another tab is selected, no tab is on screen for a few milliseconds. The old one isn't on any desktop,
+    /// or it is gone if it was closed. Wait a moment before its place is given away, because the new tab should get it.
     private func isChangingTab(_ spaces: [WindowID: Set<SpaceID>]) -> Bool {
-        let now = ProcessInfo.processInfo.systemUptime
-        let hidden = tracker.table.listed.values.filter { places[$0.id] != nil && !$0.isOnScreen && spaces[$0.id]?.isEmpty == true }
-        hiddenSince = Dictionary(uniqueKeysWithValues: hidden.map { ($0.id, hiddenSince[$0.id] ?? now) })
-        let mustWait = hiddenSince.values.contains { now - $0 < Self.tabChangeTime }
+        // Not the time now: an app can answer after the wait, but before the window list is read again.
+        let listedAt = tracker.listedAt
+        let hidden = places.keys.filter { id in
+            guard let window = tracker.table.listed[id] else { return true }
+            return !window.isOnScreen && spaces[id]?.isEmpty == true
+        }
+        hiddenSince = Dictionary(uniqueKeysWithValues: hidden.map { ($0, hiddenSince[$0] ?? listedAt) })
+        let mustWait = hiddenSince.values.contains { listedAt - $0 < Self.tabChangeTime }
         if mustWait { tracker.compare(after: Self.tabChangeTime) }
         return mustWait
     }
