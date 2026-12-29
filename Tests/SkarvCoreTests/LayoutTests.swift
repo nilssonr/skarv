@@ -129,4 +129,35 @@ struct LayoutTests {
         _ = update(screens: [showing(11)], windows: [window(2)], spaces: [1: [10], 2: [11]])
         #expect(layout.trees[one]?.windows == [1])
     }
+
+    /// There can be no screen for a moment, for example while displays are asleep.
+    @Test mutating func layoutsAreKeptWhileThereIsNoScreen() {
+        _ = update(screens: [left], windows: [window(1), window(2)])
+        let before = update(screens: [left], windows: [window(3), window(1), window(2)])
+        #expect(layout.update(screens: [], windows: [], spaces: [:]).isEmpty)
+        #expect(update(screens: [left], windows: [window(1), window(2), window(3)]) == before)
+    }
+
+    @Test mutating func aTabThatChangedWhileAnotherDesktopWasShowingKeepsThePlace() {
+        _ = update(screens: [left], windows: [window(1, x: 10), window(2, x: 900)])
+        for _ in 1...2 {
+            _ = update(screens: [showing(11)], windows: [window(4)], spaces: [1: [10], 2: [10], 4: [11]])
+        }
+        _ = update(screens: [left], windows: [window(2, x: 900), window(3, x: 10)], spaces: [1: []])
+        #expect(layout.trees[one]?.windows == [3, 2])
+    }
+
+    @Test mutating func aDesktopWithoutWindowsIsNewWhileAnotherScreenHasSome() {
+        _ = update(screens: [left, right], windows: [window(1)])
+        #expect(layout.hasWindows(on: 10))
+        #expect(!layout.hasWindows(on: 20))
+    }
+
+    @Test mutating func aFullScreenWindowComesBackToItsPlace() {
+        let spaces: [WindowID: Set<SpaceID>] = [1: [10], 2: [10], 3: [10]]
+        let three = [window(1, x: 10), window(2, x: 500), window(3, x: 900)]
+        let before = update(screens: [left], windows: three, spaces: spaces)
+        #expect(update(screens: [showing(nil)], windows: [three[0]], spaces: spaces.merging([1: []]) { $1 }).isEmpty)
+        #expect(update(screens: [left], windows: three, spaces: spaces) == before)
+    }
 }

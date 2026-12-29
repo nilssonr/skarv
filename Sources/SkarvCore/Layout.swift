@@ -22,7 +22,7 @@ public struct Layout: Sendable {
     public var gap: Double
     public var padding: Double
     private(set) var trees: [Place: LayoutTree] = [:]
-    /// The windows of the last update.
+    /// The windows of the last update, and those on other desktops as they were when they last showed.
     private var last: [ListedWindow] = []
 
     struct Place: Hashable {
@@ -40,8 +40,8 @@ public struct Layout: Sendable {
         Set(trees.values.flatMap(\.windows))
     }
 
-    public func hasWindows(on screens: [Screen]) -> Bool {
-        screens.contains { screen in place(of: screen).map { trees[$0] != nil } ?? false }
+    public func hasWindows(on desktop: SpaceID) -> Bool {
+        trees.keys.contains { $0.desktop == desktop }
     }
 
     private func place(of screen: Screen) -> Place? {
@@ -51,11 +51,13 @@ public struct Layout: Sendable {
     /// Takes over the windows that are showing now, from front to back, and gives the place of each one.
     /// Windows that are gone leave their space to others, and new ones get a place.
     ///
-    /// `spaces` has every window that exists, with the spaces it is on. Desktops that aren't showing keep
+    /// `spaces` has every window that exists, with the desktops it is on. That is none for a full screen
+    /// window, which keeps its place until its desktop shows without it. Desktops that aren't showing keep
     /// their layout, except for windows that were closed or moved to another desktop.
     public mutating func update(
         screens: [Screen], windows: [ListedWindow], spaces: [WindowID: Set<SpaceID>]
     ) -> [WindowID: Rect] {
+        guard !screens.isEmpty else { return [:] }
         let present = Set(windows.map(\.id))
         let showing = Set(screens.compactMap(place))
         trees = trees.filter { place, _ in screens.contains { $0.id == place.screen } }
@@ -68,7 +70,6 @@ public struct Layout: Sendable {
             guard let arrived else { continue }
             for place in showing { trees[place]?.replace(old.id, with: arrived.id) }
         }
-        last = windows
 
         for (place, tree) in trees {
             for window in tree.windows {
@@ -78,6 +79,9 @@ public struct Layout: Sendable {
                 }
             }
         }
+
+        let kept = self.windows
+        last = last.filter { !present.contains($0.id) && kept.contains($0.id) } + windows
 
         // Windows that arrive together keep their order on screen.
         let ordered = windows.sorted { ($0.frame.x, $0.frame.y, $0.id) < ($1.frame.x, $1.frame.y, $1.id) }

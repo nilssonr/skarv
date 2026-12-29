@@ -26,7 +26,11 @@ enum PrivateMacOS {
                 let current = (display["Current Space"] as? [String: Any]).flatMap(space),
                 let all = display["Spaces"] as? [[String: Any]]
             else { return nil }
-            result.append(DisplaySpaces(display: name, current: current, all: Set(all.compactMap { space($0)?.id })))
+            let spaces = all.compactMap(space)
+            result.append(
+                DisplaySpaces(
+                    display: name, current: current, all: Set(spaces.map(\.id)),
+                    fullScreen: Set(spaces.filter { !$0.isDesktop }.map(\.id))))
         }
         return result
     }
@@ -54,4 +58,6 @@ struct DisplaySpaces {
     var display: String
     var current: Space
     var all: Set<SpaceID>
+    /// The ones in `all` that belong to full screen apps.
+    var fullScreen: Set<SpaceID>
 }

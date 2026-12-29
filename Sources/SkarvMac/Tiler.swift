@@ -40,14 +40,17 @@ final class Tiler {
 
         // Apps answer one by one. Wait for all of them on a new desktop, so that their windows arrive together.
         // A tab that is shown for the first time needs an answer too, before the tab it replaces is taken out.
-        let isNew = !layout.hasWindows(on: screens)
-        let replaced = places.keys.compactMap { table.listed[$0] }.filter { !$0.isOnScreen }
+        let newDesktops = Set(screens.compactMap(\.desktop).filter { !layout.hasWindows(on: $0) })
+        let replaced = layout.windows.compactMap { table.listed[$0] }.filter { !$0.isOnScreen }
         let mustWait = table.uncontrolled.contains { window, failure in
-            failure == nil && (isNew || replaced.contains { window.isAnotherTab(of: $0) })
+            failure == nil && (!spaces[window.id]!.isDisjoint(with: newDesktops) || replaced.contains { window.isAnotherTab(of: $0) })
         }
         if mustWait { return }
         let windows = table.controlledOnScreen.filter { table.controlled[$0.id]?.canBeTiled == true }
-        let new = layout.update(screens: screens, windows: windows, spaces: spaces)
+        // A full screen window comes back to its desktop, so it hasn't moved to another one.
+        let fullScreen = displays.reduce(into: Set<SpaceID>()) { $0.formUnion($1.fullScreen) }
+        let desktops = spaces.mapValues { $0.subtracting(fullScreen) }
+        let new = layout.update(screens: screens, windows: windows, spaces: desktops)
         guard new != places else { return }
         // Also puts back windows that were moved by hand since the last change.
         let wrong = new.filter { id, place in places[id] != place || table.listed[id]?.frame.isClose(to: place) != true }
