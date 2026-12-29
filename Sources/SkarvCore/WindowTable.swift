@@ -41,6 +41,10 @@ public struct WindowTable: Sendable {
     private var frontToBack: [WindowID] = []
     private var failures: [WindowID: ControlFailure] = [:]
     private var retries: [WindowID: Retry] = [:]
+    private var firstSeen: [WindowID: Double] = [:]
+
+    /// Some apps say what kind of window it is only a moment after it opened.
+    private static let recheckTime = 1.25
 
     public init() {}
 
@@ -51,6 +55,7 @@ public struct WindowTable: Sendable {
         controlled = controlled.filter { listed[$0.key] != nil }
         failures = failures.filter { listed[$0.key] != nil }
         retries = retries.filter { listed[$0.key]?.isOnScreen == true }
+        firstSeen = firstSeen.filter { listed[$0.key] != nil }
     }
 
     public mutating func gainedControl(of windows: [WindowID: WindowTraits]) {
@@ -71,10 +76,17 @@ public struct WindowTable: Sendable {
     }
 
     /// The windows on screen that skarv should ask their apps about now. Each one is asked about again
-    /// until it is controlled: quickly at first, then less often.
+    /// until it is controlled: quickly at first, then less often. New windows are also asked about again
+    /// after they are controlled, in case the first answer was too early.
     public mutating func windowsToAskAbout(at time: Double) -> [AppID: Set<WindowID>] {
         var result: [AppID: Set<WindowID>] = [:]
-        for window in listed.values where window.isOnScreen && controlled[window.id] == nil {
+        for window in listed.values where window.isOnScreen {
+            let seen = firstSeen[window.id] ?? time
+            firstSeen[window.id] = seen
+            if controlled[window.id] != nil {
+                if time - seen <= Self.recheckTime { result[window.app, default: []].insert(window.id) }
+                continue
+            }
             var retry = retries[window.id] ?? Retry()
             guard retry.isDue(at: time) else { continue }
             retries[window.id] = retry

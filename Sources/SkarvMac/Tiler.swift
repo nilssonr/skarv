@@ -14,6 +14,10 @@ final class Tiler {
     private let tracker: WindowTracker
     private var layout = Layout()
     private var places: [WindowID: Rect] = [:]
+    /// Where windows were before they got a place.
+    private var originals: [WindowID: Rect] = [:]
+    private let floating = FloatingApps()
+    private var bundles: [AppID: String] = [:]
     private var lastCheck = -Double.infinity
     private var showing: Set<SpaceID> = []
     private var lastSwitch = -Double.infinity
@@ -31,6 +35,7 @@ final class Tiler {
             return
         }
         let table = tracker.table
+        bundles = bundles.filter { app, _ in table.listed.values.contains { $0.app == app } }
         let screens = Self.screens(displays)
         var spaces: [WindowID: Set<SpaceID>] = [:]
         for window in table.listed.values where window.isOnScreen || layout.windows.contains(window.id) {
@@ -46,16 +51,27 @@ final class Tiler {
             failure == nil && (!spaces[window.id]!.isDisjoint(with: newDesktops) || replaced.contains { window.isAnotherTab(of: $0) })
         }
         if mustWait { return }
-        let windows = table.controlledOnScreen.filter { table.controlled[$0.id]?.canBeTiled == true }
+        let windows = table.controlledOnScreen.filter { table.controlled[$0.id]!.canBeTiled && !isFloating($0) }
         // A full screen window comes back to its desktop, so it hasn't moved to another one.
         let fullScreen = displays.reduce(into: Set<SpaceID>()) { $0.formUnion($1.fullScreen) }
         let desktops = spaces.mapValues { $0.subtracting(fullScreen) }
         let new = layout.update(screens: screens, windows: windows, spaces: desktops)
         guard new != places else { return }
+        // A window can turn out to be a dialog after it got a place. It goes back to where it was.
+        let released = originals.filter { id, _ in places[id] != nil && new[id] == nil && table.controlled[id]?.canBeTiled == false }
+        for window in windows where places[window.id] == nil && originals[window.id] == nil { originals[window.id] = window.frame }
+        originals = originals.filter { table.listed[$0.key] != nil && released[$0.key] == nil }
         // Also puts back windows that were moved by hand since the last change.
         let wrong = new.filter { id, place in places[id] != place || table.listed[id]?.frame.isClose(to: place) != true }
         places = new
-        tracker.place(wrong)
+        tracker.place(wrong.merging(released) { place, _ in place })
+    }
+
+    private func isFloating(_ window: ListedWindow) -> Bool {
+        if bundles[window.app] == nil {
+            bundles[window.app] = NSRunningApplication(processIdentifier: window.app)?.bundleIdentifier ?? ""
+        }
+        return floating.contains(name: window.appName, bundle: bundles[window.app]!)
     }
 
     /// While the desktop is changing, and in Mission Control, macOS also lists windows of other desktops, and
@@ -83,6 +99,7 @@ final class Tiler {
         SkarvApp.log.notice("Tiling: \(String(describing: new), privacy: .public)")
         layout = Layout()
         places = [:]
+        originals = [:]
         tracker.cancelPlaces()
     }
 

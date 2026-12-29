@@ -22,6 +22,9 @@ struct WindowTableTests {
         #expect(table.windowsToAskAbout(at: 0.1).isEmpty)
         #expect(!table.windowsToAskAbout(at: 0.25).isEmpty)
         table.gainedControl(of: [1: normal])
+        // A new window can change what it says about itself, so it is asked again for a moment.
+        #expect(table.windowsToAskAbout(at: 1) == [1: [1]])
+        #expect(table.windowsToAskAbout(at: 1.5).isEmpty)
         #expect(table.windowsToAskAbout(at: 10).isEmpty)
         #expect(table.uncontrolled.isEmpty)
     }
