@@ -1,13 +1,16 @@
 import AppKit
+import SkarvCore
 import os
 
 @MainActor
 public enum SkarvApp {
     static let log = Logger(subsystem: "dev.robinnilsson.skarv", category: "app")
+    public nonisolated static let folder = URL.applicationSupportDirectory.appending(path: "skarv")
 
     /// Runs skarv in the background until it is told to quit.
     public static func run() throws {
-        let lock = try InstanceLock(at: .applicationSupportDirectory.appending(path: "skarv/lock"))
+        let lock = try InstanceLock(at: folder.appending(path: "lock"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
 
@@ -19,11 +22,27 @@ public enum SkarvApp {
         if watcher.permission == .none { Permission.request() }
         watcher.start()
 
+        try CommandSocket.listen(at: folder.appending(path: "socket")) { words in
+            do {
+                return Reply(succeeded: true, text: answer(try Command(words: words), watcher))
+            } catch {
+                return Reply(succeeded: false, text: "\(error)")
+            }
+        }
+
         // Opening skarv.app again brings back a permission window that was closed.
         let delegate = AppDelegate { permissionWindow.update(for: watcher.permission) }
         app.delegate = delegate
 
         withExtendedLifetime((lock, watcher, delegate)) { app.run() }
+    }
+
+    private static func answer(_ command: Command, _ watcher: PermissionWatcher) -> String {
+        switch command {
+        case .status:
+            watcher.check()
+            return Status(permission: watcher.permission).text
+        }
     }
 }
 

@@ -7,15 +7,21 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
-switch Array(CommandLine.arguments.dropFirst()) {
-case []:
-    do {
+let words = Array(CommandLine.arguments.dropFirst())
+do {
+    switch words {
+    case []:
         try SkarvApp.run()
-    } catch {
-        fail(error.localizedDescription)
+    case ["--version"]:
+        print(skarvVersion)
+    default:
+        _ = try Command(words: words)
+        let reply = try CommandSocket.send(words)
+        guard reply.succeeded else { fail(reply.text) }
+        print(reply.text)
     }
-case ["--version"]:
-    print(skarvVersion)
-case let arguments:
-    fail("unknown command \"\(arguments.joined(separator: " "))\". Valid: --version")
+} catch let error as Command.Unknown {
+    fail(error.description)
+} catch {
+    fail(error.localizedDescription)
 }
