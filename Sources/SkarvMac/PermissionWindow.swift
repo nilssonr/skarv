@@ -23,9 +23,7 @@ final class PermissionWindow {
             (
                 "skarv needs permission to arrange your windows",
                 """
-                1. Open System & App Protection Override in System Settings.
-                2. Click the add button and choose skarv.
-                3. Choose Override System Protections.
+                \(stepsForFirstAccess)
 
                 Until then, skarv doesn't move any windows.
                 """
@@ -44,6 +42,21 @@ final class PermissionWindow {
                 """
             )
         }
+    }
+
+    private static var stepsForFirstAccess: String {
+        // 27.3 split Device Control and Data Access into two settings and changed how apps are added.
+        guard #available(macOS 27.3, *) else {
+            return """
+                1. Open Device Control and Data Access in System Settings.
+                2. Turn on skarv. If it isn't in the list, add it first.
+                """
+        }
+        return """
+            1. Open System & App Protection Override in System Settings.
+            2. Click the add button and choose skarv.
+            3. Choose Override System Protections.
+            """
     }
 
     private static func makeWindow(title: String, steps: String) -> NSWindow {
