@@ -38,19 +38,28 @@ plutil -insert CFBundleVersion -string "$version" "$new/Contents/Info.plist"
 codesign --force --sign "$SKARV_SIGNING_IDENTITY" "$new"
 codesign --verify --strict "$new"
 
+# Copied before the old app is stopped and removed, so that a failed copy leaves the old one in place.
+staged="${app:h}/.skarv-new.app"
+mkdir -p "${app:h}" "${link:h}"
+rm -rf "$staged"
+ditto "$new" "$staged"
+
+# Finds the process by its executable file, because one started through the link has another command line.
+running() { [[ -e "$app/Contents/MacOS/skarv" ]] && lsof -a -u "$UID" -d txt -t -- "$app/Contents/MacOS/skarv" }
+
 was_running=false
-if pkill -TERM -U "$UID" -f "^$app/Contents/MacOS/skarv\$"; then
+if pids="$(running)"; then
     was_running=true
+    kill -TERM ${(f)pids}
     for _ in {1..50}; do
-        pgrep -U "$UID" -f "^$app/Contents/MacOS/skarv\$" >/dev/null || break
+        running >/dev/null || break
         sleep 0.1
     done
-    pgrep -U "$UID" -f "^$app/Contents/MacOS/skarv\$" >/dev/null && fail "the running skarv didn't stop"
+    running >/dev/null && fail "the running skarv didn't stop"
 fi
 
-mkdir -p "${app:h}" "${link:h}"
 rm -rf "$app"
-ditto "$new" "$app"
+mv "$staged" "$app"
 ln -sfn "$app/Contents/MacOS/skarv" "$link"
 print "Installed skarv $version in $app"
 
