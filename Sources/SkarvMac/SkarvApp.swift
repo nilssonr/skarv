@@ -15,16 +15,18 @@ public enum SkarvApp {
         app.setActivationPolicy(.accessory)
 
         let permissionWindow = PermissionWindow()
+        let tracker = WindowTracker()
         let watcher = PermissionWatcher { permission in
             log.notice("Permission: \(String(describing: permission), privacy: .public)")
             permissionWindow.update(for: permission)
+            if permission == .full { tracker.start() } else { tracker.stop() }
         }
         if watcher.permission == .none { Permission.request() }
         watcher.start()
 
         try CommandSocket.listen(at: folder.appending(path: "socket")) { words in
             do {
-                return Reply(succeeded: true, text: answer(try Command(words: words), watcher))
+                return Reply(succeeded: true, text: answer(try Command(words: words), watcher, tracker))
             } catch {
                 return Reply(succeeded: false, text: "\(error)")
             }
@@ -37,11 +39,11 @@ public enum SkarvApp {
         withExtendedLifetime((lock, watcher, delegate)) { app.run() }
     }
 
-    private static func answer(_ command: Command, _ watcher: PermissionWatcher) -> String {
+    private static func answer(_ command: Command, _ watcher: PermissionWatcher, _ tracker: WindowTracker) -> String {
         switch command {
         case .status:
             watcher.check()
-            return Status(permission: watcher.permission).text
+            return Status(permission: watcher.permission, windows: tracker.table).text
         }
     }
 }
