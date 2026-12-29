@@ -44,6 +44,12 @@ public enum SkarvApp {
                 case .status:
                     return Reply(succeeded: true, text: status(config, watcher, tracker, tiler, shortcuts))
                 case .perform(let action):
+                    watcher.check()
+                    guard watcher.permission == .full else {
+                        return Reply(
+                            succeeded: false, text: "skarv doesn't have full permission to control windows. See `skarv status`")
+                    }
+                    tiler.checkForOthers()
                     if case .paused(let other) = tiler.state {
                         return Reply(succeeded: false, text: "skarv doesn't control windows while \(other) is running")
                     }
