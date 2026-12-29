@@ -16,6 +16,11 @@ public struct Rect: Equatable, Sendable {
 public enum SplitDirection: Sendable {
     case sideBySide
     case topAndBottom
+
+    /// A wide area is split side by side, and a tall one top and bottom.
+    init(for area: Rect) {
+        self = area.width >= area.height ? .sideBySide : .topAndBottom
+    }
 }
 
 extension Rect {
@@ -23,8 +28,11 @@ extension Rect {
 
     public var center: (x: Double, y: Double) { (x + width / 2, y + height / 2) }
 
-    public func contains(_ point: (x: Double, y: Double)) -> Bool {
-        point.x >= x && point.x < x + width && point.y >= y && point.y < y + height
+    /// Zero for a point inside.
+    public func distance(to point: (x: Double, y: Double)) -> Double {
+        let horizontal = max(x - point.x, 0, point.x - (x + width))
+        let vertical = max(y - point.y, 0, point.y - (y + height))
+        return (horizontal * horizontal + vertical * vertical).squareRoot()
     }
 
     /// Apps round sizes, so frames that differ by less than a point count as the same.

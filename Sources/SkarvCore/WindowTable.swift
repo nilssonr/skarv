@@ -16,6 +16,11 @@ public struct ListedWindow: Equatable, Sendable {
         self.frame = frame
         self.isOnScreen = isOnScreen
     }
+
+    /// macOS doesn't tell which windows are tabs of each other, but they have the same app and frame.
+    public func isAnotherTab(of other: ListedWindow) -> Bool {
+        id != other.id && app == other.app && frame.isClose(to: other.frame)
+    }
 }
 
 /// Why skarv can't control a window. These are kept apart, because a busy app is not the same as an app

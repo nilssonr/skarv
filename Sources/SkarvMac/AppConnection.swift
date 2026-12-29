@@ -36,6 +36,8 @@ final class AppConnection: Thread, @unchecked Sendable {
     private var observer: AXObserver?
     private var source: CFRunLoopSource!
     private var mustTryAgain = false
+    /// Kept until the app accepts that it is turned on again.
+    private var pausedUI: EnhancedUI?
 
     init(id: UUID, app: AppID, report: @escaping @Sendable (Report) -> Void) {
         self.id = id
@@ -57,6 +59,11 @@ final class AppConnection: Thread, @unchecked Sendable {
     func place(_ places: [WindowID: Rect]) {
         shared.withLock { $0.places.merge(places) { _, new in new } }
         wake()
+    }
+
+    /// Forgets places that weren't used yet, for example because the app is busy.
+    func cancelPlaces() {
+        shared.withLock { $0.places = [:] }
     }
 
     func stop() {
@@ -97,17 +104,20 @@ final class AppConnection: Thread, @unchecked Sendable {
 
     private func placeWindows() {
         mustTryAgain = false
-        guard shared.withLock({ !$0.places.isEmpty }) else { return }
-        let enhancedUI = EnhancedUI.pause(for: element)
-        defer { enhancedUI?.resume() }
+        let hasPlaces = shared.withLock { !$0.places.isEmpty }
+        guard hasPlaces || pausedUI != nil else { return }
+        if hasPlaces && pausedUI == nil { pausedUI = EnhancedUI.pause(for: element) }
+        defer {
+            if let paused = pausedUI {
+                if paused.resume() { pausedUI = nil } else { mustTryAgain = true }
+            }
+        }
         // One at a time, so that a newer place that arrives in between is used right away.
-        while let (id, place) = shared.withLock({ $0.isStopped ? nil : $0.places.popFirst() }) {
-            guard let window = elements[id] else { continue }
-            switch window.setFrame(place) {
+        while let (id, place) = shared.withLock({ $0.isStopped ? nil : $0.places.first }) {
+            switch setFrame(place, of: id) {
             case .success: break
             case .cannotComplete:
-                // The app is busy. Keep this place unless there is a newer one.
-                shared.withLock { $0.places.merge([id: place]) { newer, _ in newer } }
+                // The app is busy. The place stays, unless it is replaced or cancelled.
                 mustTryAgain = true
                 return
             case .invalidUIElement:
@@ -116,6 +126,24 @@ final class AppConnection: Thread, @unchecked Sendable {
             case let error:
                 SkarvApp.log.error("Window \(id) can't be placed: Accessibility error \(error.rawValue)")
             }
+            shared.withLock { if $0.places[id] == place { $0.places[id] = nil } }
+        }
+    }
+
+    /// Asks the app for the window once more if its element is missing or out of date. The window would
+    /// otherwise lose its place in the layout. Gives `invalidUIElement` if the app doesn't name it.
+    private func setFrame(_ place: Rect, of id: WindowID) -> AXError {
+        if let window = elements[id] {
+            let error = window.setFrame(place)
+            guard error == .invalidUIElement else { return error }
+        }
+        switch readWindows() {
+        case .success(let found):
+            guard let window = found[id] else { return .invalidUIElement }
+            elements[id] = window
+            return window.setFrame(place)
+        case .failure(let error):
+            return error.code
         }
     }
 

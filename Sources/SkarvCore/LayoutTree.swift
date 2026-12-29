@@ -10,6 +10,11 @@ public struct LayoutTree: Equatable, Sendable {
 
     public init() {}
 
+    /// Gives windows that arrive together about equally large places, in the same order.
+    public init(_ windows: [WindowID], in area: Rect, gap: Double) {
+        root = Node(windows[...], in: area, gap: gap)
+    }
+
     /// From left to right and top to bottom, as far as the splits go.
     public var windows: [WindowID] {
         root?.windows ?? []
@@ -33,11 +38,15 @@ public struct LayoutTree: Equatable, Sendable {
         // `windows` has a fixed order, so equally large places always give the same choice.
         let largest = windows.reversed().max { frames[$0]!.surface < frames[$1]!.surface }!
         let target = neighbor.flatMap { frames[$0] == nil ? nil : $0 } ?? largest
-        let place = frames[target]!
-        let direction: SplitDirection = place.width >= place.height ? .sideBySide : .topAndBottom
+        let direction = SplitDirection(for: frames[target]!)
         self.root = root.replacing(target) {
             .split(direction, ratio: 0.5, first: .window(target), second: .window(window))
         }
+    }
+
+    /// Gives the place of one window to another.
+    public mutating func replace(_ window: WindowID, with new: WindowID) {
+        root = root?.replacing(window) { .window(new) }
     }
 
     /// Takes a window out. The other side of its split gets the space.
@@ -47,6 +56,20 @@ public struct LayoutTree: Equatable, Sendable {
 }
 
 extension LayoutTree.Node {
+    init?(_ windows: ArraySlice<WindowID>, in area: Rect, gap: Double) {
+        guard let window = windows.first else { return nil }
+        guard windows.count > 1 else {
+            self = .window(window)
+            return
+        }
+        let direction = SplitDirection(for: area)
+        let parts = area.split(direction, gap: gap)
+        let half = windows.count / 2
+        self = .split(
+            direction, ratio: 0.5, first: Self(windows.prefix(half), in: parts.first, gap: gap)!,
+            second: Self(windows.dropFirst(half), in: parts.second, gap: gap)!)
+    }
+
     var windows: [WindowID] {
         switch self {
         case .window(let id): [id]

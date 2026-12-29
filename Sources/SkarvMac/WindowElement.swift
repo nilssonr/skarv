@@ -23,6 +23,11 @@ extension AXUIElement {
     /// Moves and resizes the window, and checks the result. An app may choose another size, for example
     /// because of a minimum width. After a few attempts that size is accepted.
     func setFrame(_ frame: Rect) -> AXError {
+        var isFullScreen: CFTypeRef?
+        let error = AXUIElementCopyAttributeValue(self, "AXFullScreen" as CFString, &isFullScreen)
+        if error == .cannotComplete || error == .invalidUIElement { return error }
+        // A full screen window has a Space of its own, and macOS decides its size.
+        if isFullScreen as? Bool == true { return .success }
         for _ in 1...3 {
             // The size goes first, because macOS keeps a window that is too large from moving to an edge. It
             // goes last too, because the size that is possible can depend on the position.
@@ -75,13 +80,20 @@ struct EnhancedUI {
     static func pause(for app: AXUIElement) -> EnhancedUI? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(app, attribute, &value) == .success, value as? Bool == true,
-            !NSWorkspace.shared.isVoiceOverEnabled,
-            AXUIElementSetAttributeValue(app, attribute, kCFBooleanFalse) == .success
+            !NSWorkspace.shared.isVoiceOverEnabled
         else { return nil }
-        return EnhancedUI(app: app)
+        // An app that answers too late can still have turned it off.
+        let error = AXUIElementSetAttributeValue(app, attribute, kCFBooleanFalse)
+        return error == .success || error == .cannotComplete ? EnhancedUI(app: app) : nil
     }
 
-    func resume() {
-        AXUIElementSetAttributeValue(app, Self.attribute, kCFBooleanTrue)
+    /// Gives false if the app is busy, and this must be tried again.
+    func resume() -> Bool {
+        let error = AXUIElementSetAttributeValue(app, Self.attribute, kCFBooleanTrue)
+        if error == .cannotComplete { return false }
+        if error != .success {
+            SkarvApp.log.error("Enhanced user interface can't be turned on again: Accessibility error \(error.rawValue)")
+        }
+        return true
     }
 }

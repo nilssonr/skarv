@@ -24,6 +24,13 @@ final class Tiler {
         checkForOthers()
         guard state == .arranging else { return }
         let table = tracker.table
+        // Apps answer one by one. Wait for all of them at the start, so that their windows arrive together.
+        // A tab that is shown for the first time needs an answer too, before the tab it replaces is taken out.
+        let replaced = places.keys.compactMap { table.listed[$0] }.filter { !$0.isOnScreen }
+        let mustWait = table.uncontrolled.contains { window, failure in
+            failure == nil && (places.isEmpty || replaced.contains { window.isAnotherTab(of: $0) })
+        }
+        if mustWait { return }
         let windows = table.controlledOnScreen.filter { table.controlled[$0.id]?.canBeTiled == true }
         let new = layout.update(screens: Self.screens(), windows: windows)
         guard new != places else { return }
@@ -43,6 +50,7 @@ final class Tiler {
         SkarvApp.log.notice("Tiling: \(String(describing: new), privacy: .public)")
         layout = Layout()
         places = [:]
+        tracker.cancelPlaces()
     }
 
     /// The main screen comes first. Coordinates have their origin at the top left of the main screen, as in
@@ -51,9 +59,10 @@ final class Tiler {
         guard let main = NSScreen.screens.first else { return [] }
         return NSScreen.screens.compactMap { screen in
             guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? ScreenID else { return nil }
-            let area = screen.visibleFrame
-            return Screen(
-                id: id, area: Rect(x: area.minX, y: main.frame.maxY - area.maxY, width: area.width, height: area.height))
+            func fromTopLeft(_ rect: CGRect) -> Rect {
+                Rect(x: rect.minX, y: main.frame.maxY - rect.maxY, width: rect.width, height: rect.height)
+            }
+            return Screen(id: id, frame: fromTopLeft(screen.frame), area: fromTopLeft(screen.visibleFrame))
         }
     }
 }

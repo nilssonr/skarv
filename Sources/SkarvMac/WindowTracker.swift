@@ -59,6 +59,10 @@ final class WindowTracker {
         }
     }
 
+    func cancelPlaces() {
+        for connection in connections.values { connection.cancelPlaces() }
+    }
+
     private func connection(to app: AppID) -> AppConnection {
         if let connection = connections[app] { return connection }
         let id = UUID()
