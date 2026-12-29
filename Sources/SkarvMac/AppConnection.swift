@@ -22,6 +22,7 @@ final class AppConnection: Thread, @unchecked Sendable {
         var places: [WindowID: Rect] = [:]
         /// The window that should get focus. Only the last one matters.
         var focus: (window: WindowID, asked: ContinuousClock.Instant)?
+        var fullScreen: (window: WindowID, asked: ContinuousClock.Instant)?
         var maybeClosed: WindowID?
         var runLoop: CFRunLoop?
         var isStopped = false
@@ -70,6 +71,11 @@ final class AppConnection: Thread, @unchecked Sendable {
 
     func focus(_ window: WindowID) {
         shared.withLock { $0.focus = (window, .now) }
+        wake()
+    }
+
+    func toggleFullScreen(_ window: WindowID) {
+        shared.withLock { $0.fullScreen = (window, .now) }
         wake()
     }
 
@@ -122,6 +128,7 @@ final class AppConnection: Thread, @unchecked Sendable {
 
     private func work() {
         focusWindow()
+        changeFullScreen()
         handleRequest()
         placeWindows()
         checkIfClosed()
@@ -171,6 +178,23 @@ final class AppConnection: Thread, @unchecked Sendable {
         ].filter { $0 != .success }
         if !errors.isEmpty {
             SkarvApp.log.error("Window \(id) didn't take focus: Accessibility errors \(errors.map(\.rawValue), privacy: .public)")
+        }
+    }
+
+    private func changeFullScreen() {
+        guard let (id, asked) = shared.withLock({ $0.fullScreen.take() }) else { return }
+        guard ContinuousClock.now - asked < .milliseconds(500) else {
+            return SkarvApp.log.info("Window \(id) didn't change to or from full screen, because its app was busy")
+        }
+        guard let window = elements[id] else { return }
+        var value: CFTypeRef?
+        var error = AXUIElementCopyAttributeValue(window, "AXFullScreen" as CFString, &value)
+        if error == .success {
+            error = AXUIElementSetAttributeValue(
+                window, "AXFullScreen" as CFString, value as? Bool == true ? kCFBooleanFalse : kCFBooleanTrue)
+        }
+        if error != .success {
+            SkarvApp.log.error("Window \(id) can't change to or from full screen: Accessibility error \(error.rawValue)")
         }
     }
 

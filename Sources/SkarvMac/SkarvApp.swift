@@ -28,6 +28,7 @@ public enum SkarvApp {
             case .warp(let direction): tiler.warp(direction)
             case .resize(let direction, let points): tiler.resize(direction, by: points)
             case .balance: tiler.balance()
+            case .toggle(let toggle): tiler.toggle(toggle)
             }
         }
         let shortcuts = Shortcuts((try? config.get())?.shortcuts ?? [], perform: perform)

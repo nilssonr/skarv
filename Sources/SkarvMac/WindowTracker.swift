@@ -72,6 +72,11 @@ final class WindowTracker {
         connections[app]?.focus(window)
     }
 
+    func toggleFullScreen(_ window: WindowID) {
+        guard let app = table.listed[window]?.app else { return }
+        connections[app]?.toggleFullScreen(window)
+    }
+
     func askIfClosed(_ window: WindowID) {
         guard let app = table.listed[window]?.app else { return onClosed(window) }
         connections[app]?.askIfClosed(window)
