@@ -16,13 +16,18 @@ extension AXUIElement {
         guard [.success, .noValue, .attributeUnsupported].contains(sizeError) else {
             return .failure(AccessibilityError(code: sizeError))
         }
+        // Panels for opening and saving say that they are normal windows, but they have fixed identifiers.
+        var identifier: CFTypeRef?
+        let identifierError = AXUIElementCopyAttributeValue(self, kAXIdentifierAttribute as CFString, &identifier)
+        if identifierError == .cannotComplete { return .failure(AccessibilityError(code: identifierError)) }
+        let isFilePanel = ["open-panel", "save-panel"].contains(identifier as? String)
         // A full screen window may have a fixed size for now, but it can be resized when it comes back.
         var isFullScreen: CFTypeRef?
         let fullScreenError = AXUIElementCopyAttributeValue(self, "AXFullScreen" as CFString, &isFullScreen)
         if fullScreenError == .cannotComplete { return .failure(AccessibilityError(code: fullScreenError)) }
         return .success(
             WindowTraits(
-                isStandard: subrole as? String == kAXStandardWindowSubrole,
+                isStandard: subrole as? String == kAXStandardWindowSubrole && !isFilePanel,
                 isResizable: canResize.boolValue || isFullScreen as? Bool == true))
     }
 
