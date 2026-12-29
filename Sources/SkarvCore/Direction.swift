@@ -22,6 +22,22 @@ public enum Direction: String, CaseIterable, Sendable {
             }?.key
     }
 
+    /// A floating window usually covers part of the tiled ones, so its center counts first. If nothing is further in
+    /// this direction, the window below it gets the answer.
+    public func neighbor(
+        ofFloating window: WindowID, at frame: Rect, in places: [WindowID: Rect], recent: [WindowID]
+    ) -> WindowID? {
+        let center = frame.center
+        for from in [Rect(x: center.x - 1, y: center.y - 1, width: 2, height: 2), frame] {
+            let frames = places.merging([window: from]) { _, new in new }
+            if let found = neighbor(of: window, in: frames, recent: recent) { return found }
+        }
+        return
+            places
+            .filter { id, place in id != window && place.overlaps(frame) }
+            .min { a, b in (a.value.distance(to: center), a.key) < (b.value.distance(to: center), b.key) }?.key
+    }
+
     private func distance(_ from: Rect, _ to: Rect) -> Double {
         switch self {
         case .west: from.x - (to.x + to.width)
@@ -36,5 +52,11 @@ public enum Direction: String, CaseIterable, Sendable {
         case .sideBySide: min(a.y + a.height, b.y + b.height) - max(a.y, b.y) >= 1
         case .topAndBottom: min(a.x + a.width, b.x + b.width) - max(a.x, b.x) >= 1
         }
+    }
+}
+
+extension Rect {
+    fileprivate func overlaps(_ other: Rect) -> Bool {
+        x < other.x + other.width && other.x < x + width && y < other.y + other.height && other.y < y + height
     }
 }

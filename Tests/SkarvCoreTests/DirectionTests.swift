@@ -45,6 +45,21 @@ struct DirectionTests {
         #expect(Direction.east.neighbor(of: 1, in: frames, recent: []) == 2)
     }
 
+    @Test func aFloatingWindowCanBeLeftWhenItCoversOthers() {
+        let places = tree.frames(in: area, gap: 4)
+        func neighbor(_ direction: Direction, from frame: Rect) -> WindowID? {
+            direction.neighbor(ofFloating: 9, at: frame, in: places, recent: [9, 2, 3, 1])
+        }
+        // Over the gap between 1 and 2.
+        let middle = Rect(x: 452, y: 100, width: 300, height: 200)
+        #expect(neighbor(.west, from: middle) == 1)
+        #expect(neighbor(.east, from: middle) == 2)
+        // Inside 1.
+        let inside = Rect(x: 100, y: 100, width: 200, height: 200)
+        #expect(neighbor(.east, from: inside) == 2)
+        #expect(neighbor(.north, from: inside) == 1)
+    }
+
     @Test func warpingToTheOnlyNeighborChangesPlaces() {
         let two = LayoutTree([1, 2], in: area, gap: 4)
         var warped = two

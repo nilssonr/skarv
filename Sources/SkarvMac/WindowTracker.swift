@@ -66,6 +66,7 @@ final class WindowTracker {
 
     func focus(_ window: WindowID) {
         guard let app = table.listed[window]?.app else { return }
+        SkarvApp.log.debug("Focus window \(window)")
         for (other, connection) in connections where other != app { connection.cancelFocus() }
         connections[app]?.focus(window)
     }

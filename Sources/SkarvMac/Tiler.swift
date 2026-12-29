@@ -100,15 +100,17 @@ final class Tiler {
     /// only time that skarv moves focus on its own.
     private func followFocus(showing: Set<SpaceID>) {
         let table = tracker.table
-        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        let hasWindow = table.listed.values.contains { $0.app == front && $0.isOnScreen }
-        if hasWindow {
+        if frontAppHasWindow {
             heir = nil
             lastFocused = focused
             return
         }
+        // A closed window can leave the list before its app answers, and the connection may be gone with it.
+        if let heir, table.listed[heir.closed] == nil { closed(heir.closed) }
         guard let last = lastFocused else { return }
         lastFocused = nil
+        // Another app without windows came to the front, such as Finder or an app that is still starting.
+        guard table.listed[last]?.isOnScreen != true else { return }
         // It isn't closed if it is on a desktop that no longer shows.
         let spaces = PrivateMacOS.spaces(of: last)
         guard spaces.isEmpty || !spaces.isDisjoint(with: showing) else { return }
@@ -120,9 +122,17 @@ final class Tiler {
     }
 
     private func closed(_ window: WindowID) {
-        guard let heir, heir.closed == window, focused == nil else { return }
+        guard let heir, heir.closed == window else { return }
         self.heir = nil
+        // The answer can come late. Focus may have moved by then, or another desktop may be showing.
+        guard !frontAppHasWindow, tracker.table.listed[heir.target]?.isOnScreen == true else { return }
         tracker.focus(heir.target)
+    }
+
+    /// Also counts windows that skarv doesn't control yet.
+    private var frontAppHasWindow: Bool {
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        return tracker.table.listed.values.contains { $0.app == front && $0.isOnScreen }
     }
 
     // MARK: Actions
@@ -148,11 +158,13 @@ final class Tiler {
     private func neighbor(_ direction: Direction) -> (window: WindowID, target: WindowID)? {
         tracker.compareNow()
         guard state == .arranging, let window = focused else { return nil }
-        // Windows that float can be left with the shortcuts too, so this uses the real positions.
-        var frames = places
-        if frames[window] == nil { frames[window] = tracker.table.listed[window]?.frame }
         let recent = tracker.table.controlledOnScreen.map(\.id)
-        return direction.neighbor(of: window, in: frames, recent: recent).map { (window, $0) }
+        // Just after a switch these are still the places on the desktop before. Focus there would switch back.
+        let places = places.filter { tracker.table.listed[$0.key]?.isOnScreen == true }
+        if places[window] != nil { return direction.neighbor(of: window, in: places, recent: recent).map { (window, $0) } }
+        // Windows that float can be left with the shortcuts too.
+        guard let frame = tracker.table.listed[window]?.frame else { return nil }
+        return direction.neighbor(ofFloating: window, at: frame, in: places, recent: recent).map { (window, $0) }
     }
 
     private func isFloating(_ window: ListedWindow) -> Bool {
