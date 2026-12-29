@@ -8,6 +8,7 @@ struct ShortcutTests {
         #expect(try Shortcut("Shift + ALT + 1") == Shortcut(key: .character("1"), modifiers: [.alt, .shift]))
         #expect(try Shortcut("cmd+alt+return") == Shortcut(key: .named(.return), modifiers: [.cmd, .alt]))
         #expect(try Shortcut("ctrl+å") == Shortcut(key: .character("å"), modifiers: [.ctrl]))
+        #expect(try Shortcut("cmd++") == Shortcut(key: .character("+"), modifiers: [.cmd]))
         #expect(try Shortcut("f13") == Shortcut(key: .named(.f13), modifiers: []))
         #expect(try Shortcut("alt+f") == Shortcut(key: .character("f"), modifiers: [.alt]))
     }

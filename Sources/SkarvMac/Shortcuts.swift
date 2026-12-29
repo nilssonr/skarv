@@ -10,7 +10,6 @@ final class Shortcuts {
     private let bindings: [Binding]
     private let perform: (Action) -> Void
     private var registered: [UInt32: (reference: EventHotKeyRef, bindings: [Binding])] = [:]
-    private var observer: (any NSObjectProtocol)?
 
     /// While a password field has the keyboard, macOS may hold back shortcuts.
     static var isSecureInputOn: Bool { IsSecureEventInputEnabled() }
@@ -24,15 +23,15 @@ final class Shortcuts {
         guard !bindings.isEmpty else { return }
         installHandler()
         register()
-        // Another layout can have the characters on other keys.
-        observer = DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.register() }
-        }
+        // Another layout can have the characters on other keys. AppKit can hold these notifications back once
+        // the app stops being active, for example after a click in the permission window.
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(register),
+            name: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil,
+            suspensionBehavior: .deliverImmediately)
     }
 
-    private func register() {
+    @objc private func register() {
         for (reference, _) in registered.values { UnregisterEventHotKey(reference) }
         registered = [:]
         problems = []
@@ -42,7 +41,7 @@ final class Shortcuts {
         for (index, group) in groups.enumerated() {
             let shortcut = group[0].shortcut
             let names = group.map { "\"\($0.text)\"" }.joined(separator: " and ")
-            guard let code = layout.code(for: shortcut.key) else {
+            guard let code = layout.code(for: shortcut.key, withCmd: shortcut.modifiers.contains(.cmd)) else {
                 problems.append("\(names): the keyboard layout has no such key")
                 continue
             }
@@ -73,16 +72,26 @@ final class Shortcuts {
                     MemoryLayout<EventHotKeyID>.size, nil, &id)
                 guard error == noErr, id.signature == 0x736B_7276, let context else { return OSStatus(eventNotHandledErr) }
                 let number = id.id
+                var modifiers = UInt32(0)
+                GetEventParameter(
+                    event, EventParamName(kEventParamKeyModifiers), EventParamType(typeUInt32), nil, MemoryLayout<UInt32>.size,
+                    nil, &modifiers)
+                let eventModifiers = modifiers
                 let shortcuts = Unmanaged<Shortcuts>.fromOpaque(context).takeUnretainedValue()
-                MainActor.assumeIsolated { shortcuts.pressed(number) }
+                MainActor.assumeIsolated { shortcuts.pressed(number, eventModifiers) }
                 return noErr
             }, 1, &kind, Unmanaged.passRetained(self).toOpaque(), nil)
     }
 
-    private func pressed(_ id: UInt32) {
+    private func pressed(_ id: UInt32, _ eventModifiers: UInt32) {
         guard let bindings = registered[id]?.bindings else { return }
         let flags = CGEventSource.flagsState(.combinedSessionState).rawValue
-        guard let binding = Self.choose(from: bindings, flags: flags) else { return }
+        SkarvApp.log.debug("Keys down: \(String(flags, radix: 16), privacy: .public), event: \(String(eventModifiers, radix: 16), privacy: .public)")
+        guard let binding = Self.choose(from: bindings, flags: flags) else {
+            // The other ctrl key is down, or ctrl was already released.
+            SkarvApp.log.info("\(bindings[0].text, privacy: .public) was pressed without the ctrl key it needs")
+            return
+        }
         SkarvApp.log.debug("Shortcut \(binding.text, privacy: .public)")
         perform(binding.action)
     }

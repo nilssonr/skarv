@@ -5,6 +5,8 @@ import SkarvCore
 @MainActor
 struct KeyboardLayout {
     private var codes: [Character: UInt32] = [:]
+    /// Some layouts have other characters while cmd is down, such as Dvorak - QWERTY ⌘.
+    private var codesWithCmd: [Character: UInt32] = [:]
 
     init() {
         // A layout without latin letters, such as Greek, has a second one for shortcuts.
@@ -16,8 +18,12 @@ struct KeyboardLayout {
             data.withUnsafeBytes { bytes in
                 guard let layout = bytes.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return }
                 for code in UInt16(0)..<128 where !Self.isKeypad(code) {
-                    guard let character = Self.character(code, layout), codes[character] == nil else { continue }
-                    codes[character] = UInt32(code)
+                    if let character = Self.character(code, layout), codes[character] == nil {
+                        codes[character] = UInt32(code)
+                    }
+                    if let character = Self.character(code, layout, withCmd: true), codesWithCmd[character] == nil {
+                        codesWithCmd[character] = UInt32(code)
+                    }
                 }
             }
         }
@@ -28,20 +34,22 @@ struct KeyboardLayout {
         }
     }
 
-    func code(for key: Shortcut.Key) -> UInt32? {
+    func code(for key: Shortcut.Key, withCmd: Bool = false) -> UInt32? {
         switch key {
-        case .character(let character): codes[character]
+        case .character(let character): (withCmd ? codesWithCmd[character] : nil) ?? codes[character]
         case .named(let name): UInt32(Self.code(for: name))
         }
     }
 
-    private static func character(_ code: UInt16, _ layout: UnsafePointer<UCKeyboardLayout>) -> Character? {
+    private static func character(
+        _ code: UInt16, _ layout: UnsafePointer<UCKeyboardLayout>, withCmd: Bool = false
+    ) -> Character? {
         var deadKeys: UInt32 = 0
         var length = 0
         var buffer = [UniChar](repeating: 0, count: 4)
         let error = UCKeyTranslate(
-            layout, code, UInt16(kUCKeyActionDisplay), 0, UInt32(LMGetKbdType()), OptionBits(kUCKeyTranslateNoDeadKeysMask),
-            &deadKeys, buffer.count, &length, &buffer)
+            layout, code, UInt16(kUCKeyActionDisplay), withCmd ? UInt32(cmdKey >> 8) : 0, UInt32(LMGetKbdType()),
+            OptionBits(kUCKeyTranslateNoDeadKeysMask), &deadKeys, buffer.count, &length, &buffer)
         guard error == noErr, length > 0 else { return nil }
         let text = String(decoding: buffer.prefix(length), as: UTF16.self).lowercased()
         return text.count == 1 ? text.first : nil

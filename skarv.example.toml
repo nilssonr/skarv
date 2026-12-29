@@ -8,8 +8,10 @@ padding = 4
 
 # Shortcuts use cmd, alt, ctrl, lctrl, rctrl and shift, and end with a character, f1 to f20, or a key such as
 # return, space or left. lctrl and rctrl are the left and the right ctrl key.
+# macOS can't tell them apart, so a shortcut with only one of them also stops the other from reaching your apps.
 #
-# "open" takes the name of an app or its bundle identifier. With new = true it starts another copy, even if the
+# "open" takes the name of an app or its bundle identifier. The identifier also works if the app has another name
+# in your language, or is in a folder of its own. With new = true it starts another copy, even if the
 # app is running.
 #
 # [shortcuts]

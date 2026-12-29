@@ -37,9 +37,11 @@ public struct Shortcut: Hashable, Sendable {
     }
 
     public init(_ text: String) throws(Mistake) {
-        let parts = text.lowercased().split(separator: "+", omittingEmptySubsequences: false).map { part in
+        var parts = text.lowercased().split(separator: "+", omittingEmptySubsequences: false).map { part in
             String(part.drop { $0 == " " }.reversed().drop { $0 == " " }.reversed())
         }
+        // In alt++ the last plus is the key.
+        if parts.count > 1, parts.suffix(2) == ["", ""] { parts.replaceSubrange((parts.count - 2)..., with: ["+"]) }
         var modifiers: Set<Modifier> = []
         var side = ControlSide.either
         for part in parts.dropLast() {
