@@ -33,6 +33,8 @@ rm -rf "$new"
 mkdir -p "$new/Contents/MacOS"
 cp "$built" "$new/Contents/MacOS/skarv"
 cp App/Info.plist "$new/Contents/Info.plist"
+mkdir -p "$new/Contents/Library/LaunchAgents"
+cp App/LaunchAgents/$identifier.plist "$new/Contents/Library/LaunchAgents/"
 plutil -insert CFBundleShortVersionString -string "$version" "$new/Contents/Info.plist"
 plutil -insert CFBundleVersion -string "$version" "$new/Contents/Info.plist"
 codesign --force --sign "$SKARV_SIGNING_IDENTITY" "$new"
@@ -64,6 +66,7 @@ ln -sfn "$app/Contents/MacOS/skarv" "$link"
 print "Installed skarv $version in $app"
 
 if $was_running; then
-    open -g "$app"
+    # Started by macOS if `skarv service install` was used, so that it also comes back after a crash.
+    launchctl kickstart "gui/$UID/$identifier" 2>/dev/null || open -g "$app"
     print "Restarted skarv"
 fi

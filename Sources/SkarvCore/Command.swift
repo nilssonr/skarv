@@ -1,6 +1,7 @@
 /// Something the user can ask the running app to do.
 public enum Command: Equatable, Sendable {
     case status
+    case quit
     /// The same actions as in shortcuts.
     case perform(Action)
 
@@ -8,7 +9,8 @@ public enum Command: Equatable, Sendable {
         public let words: [String]
 
         public var description: String {
-            "unknown command \"\(words.joined(separator: " "))\". Valid commands: status, config check, "
+            "unknown command \"\(words.joined(separator: " "))\". Valid commands: status, quit, config check, "
+                + "service install (or uninstall), "
                 + "balance, focus west, warp west, resize west 50 (or south, north, east), "
                 + "toggle float (or zoom, fullscreen) and move to desktop 2"
         }
@@ -18,6 +20,8 @@ public enum Command: Equatable, Sendable {
         let text = words.joined(separator: " ")
         if text == "status" {
             self = .status
+        } else if text == "quit" {
+            self = .quit
         } else if let action = Action(words: text) {
             self = .perform(action)
         } else {

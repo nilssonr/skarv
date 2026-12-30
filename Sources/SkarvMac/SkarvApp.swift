@@ -62,6 +62,11 @@ public enum SkarvApp {
         })
         let findProblems = {
             var found = [config.loaded.problem].compactMap(\.self) + shortcuts.problems
+            if case .paused(let other) = tiler.state {
+                found.append(
+                    "\(other) is running, so skarv doesn't arrange windows. Quit \(other), and keep it from starting at login. "
+                        + "Or stop skarv with `skarv quit`.")
+            }
             if mouse.hasFailed {
                 found.append(
                     "macOS doesn't let skarv see clicks and modifier keys, so fn + drag and the cheat sheet don't work. "
@@ -122,6 +127,10 @@ public enum SkarvApp {
                 switch try Command(words: words) {
                 case .status:
                     return Reply(succeeded: true, text: status(config.loaded, watcher, tracker, tiler, problems))
+                case .quit:
+                    // The answer goes out first.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { app.terminate(nil) }
+                    return Reply(succeeded: true, text: "")
                 case .perform(let action):
                     watcher.check()
                     guard watcher.permission == .full else {

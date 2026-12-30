@@ -2,12 +2,12 @@ import Foundation
 
 /// Makes sure that only one copy of skarv runs per user. macOS releases the lock when the process
 /// ends, also after a crash.
-final class InstanceLock {
-    enum Failure: LocalizedError, Equatable {
+public final class InstanceLock {
+    public enum Failure: LocalizedError, Equatable {
         case alreadyRunning
         case system(code: Int32, path: String)
 
-        var errorDescription: String? {
+        public var errorDescription: String? {
             switch self {
             case .alreadyRunning: "already running"
             case .system(let code, let path): "can't lock \(path): \(String(cString: strerror(code)))"
