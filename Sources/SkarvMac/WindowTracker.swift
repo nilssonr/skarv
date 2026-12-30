@@ -9,6 +9,8 @@ final class WindowTracker {
     static let answerTimeout: Float = 0.25
 
     private(set) var table = WindowTable()
+    /// When the window list in the table was read.
+    private(set) var listedAt = -Double.infinity
     private var connections: [AppID: AppConnection] = [:]
     private var timer: Timer?
     /// Called after every comparison, and when skarv gained control of windows.
@@ -35,12 +37,14 @@ final class WindowTracker {
     }
 
     private func compare() {
+        let now = ProcessInfo.processInfo.systemUptime
         guard let windows = WindowList.read() else {
             // Not the same as a list without windows, which would drop every window from the table.
             SkarvApp.log.error("macOS didn't give the window list")
             return
         }
         table.update(windows.filter { $0.app != getpid() })
+        listedAt = now
         let windowsByApp = Dictionary(grouping: table.listed.values, by: \.app)
         for (app, connection) in connections where windowsByApp[app] == nil {
             connection.stop()
@@ -56,6 +60,14 @@ final class WindowTracker {
         for (app, group) in Dictionary(grouping: places, by: { table.listed[$0.key]?.app }) {
             guard let app else { continue }
             connections[app]?.place(Dictionary(uniqueKeysWithValues: group.map { ($0.key, $0.value) }))
+        }
+    }
+
+    /// Compares once more, sooner than the timer would.
+    func compare(after delay: Double) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.timer != nil else { return }
+            self.compare()
         }
     }
 
