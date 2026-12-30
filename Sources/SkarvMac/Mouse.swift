@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import Foundation
 import SkarvCore
 import Synchronization
@@ -37,7 +37,12 @@ final class Mouse {
         let tap = MouseTap(movable: movable) { [weak self] event in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.received(event) } }
         } onDoublePress: { [weak self] in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.onDoublePress() } }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    // While a password field has the keyboard, macOS may hide the keys between the presses.
+                    if !Shortcuts.isSecureInputOn { self?.onDoublePress() }
+                }
+            }
         }
         tap.sheetKey = sheetKey
         self.tap = tap
@@ -225,9 +230,10 @@ private final class MouseTap: Thread, @unchecked Sendable {
     private func modifiersChanged(_ flags: CGEventFlags) {
         guard let key = sheetKey else { return cancelDoublePress() }
         let wasWaiting = doublePress.isWaiting
+        // The click of a drag that is going on came before the first press.
+        let others = flags.contains(.maskSecondaryFn) || NSEvent.pressedMouseButtons != 0
         let isDouble = doublePress.changed(
-            key, held: SheetKey.held(in: flags.rawValue), others: flags.contains(.maskSecondaryFn),
-            at: ProcessInfo.processInfo.systemUptime)
+            key, held: SheetKey.held(in: flags.rawValue), others: others, at: ProcessInfo.processInfo.systemUptime)
         if doublePress.isWaiting != wasWaiting { switchKeyPort() }
         if isDouble { onDoublePress() }
     }

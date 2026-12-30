@@ -24,9 +24,9 @@ public struct DoublePress: Sendable {
 
     public mutating func cancel() { press = nil }
 
-    /// Call this for every change of the modifier keys. `held` are the ones that are down now, and `others` is true if fn is down
-    /// too. Returns true when the key comes up after the second press, so that a capital letter right after a single press
-    /// doesn't count.
+    /// Call this for every change of the modifier keys. `held` are the ones that are down now, and `others` is true if fn or a
+    /// mouse button is down too. Returns true when the key comes up after the second press, so that a capital letter right after a
+    /// single press doesn't count.
     public mutating func changed(_ key: SheetKey, held: Set<SheetKey>, others: Bool = false, at time: Double) -> Bool {
         let before = self.held
         self.held = held
