@@ -11,6 +11,8 @@ final class WindowTracker {
     private(set) var table = WindowTable()
     /// When the window list in the table was read.
     private(set) var listedAt = -Double.infinity
+    /// Windows that macOS or the app didn't let skarv move, with the Accessibility error.
+    private var notPlaced: [WindowID: Int32] = [:]
     private var connections: [AppID: AppConnection] = [:]
     private var timer: Timer?
     /// Called after every comparison, and when skarv gained control of windows.
@@ -37,6 +39,17 @@ final class WindowTracker {
         for connection in connections.values { connection.stop() }
         connections = [:]
         table = WindowTable()
+        notPlaced = [:]
+    }
+
+    /// After a change of the config an app may float. If skarv still can't move its windows, it notices again.
+    func forgetNotPlaced() { notPlaced = [:] }
+
+    /// The names of the apps, and one of the errors for each.
+    var appsNotPlaced: [(name: String, error: Int32)] {
+        let windows = notPlaced.keys.sorted().compactMap { table.listed[$0] }
+        return Dictionary(windows.map { ($0.appName, notPlaced[$0.id]!) }) { first, _ in first }.sorted { $0.key < $1.key }
+            .map { ($0.key, $0.value) }
     }
 
     private func compare() {
@@ -136,6 +149,8 @@ final class WindowTracker {
             table.failed(windows, failure)
         case .refused(let window, let place, let chosen):
             onRefused(window, place, chosen)
+        case .notPlaced(let window, let error):
+            notPlaced[window] = error
         }
     }
 }

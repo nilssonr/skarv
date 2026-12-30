@@ -19,6 +19,11 @@ struct ConfigTests {
         #expect(config.floating.apps == ["com.apple.systempreferences", "Calculator", "com.example.player"])
     }
 
+    @Test func namesAWrongDirection() {
+        let message = "\"focus wset\" for \"alt+h\": \"wset\" isn't a direction. Use west, south, north or east"
+        #expect(throws: ConfigError(line: 2, message)) { try Config(toml: "[shortcuts]\n\"alt+h\" = \"focus wset\"") }
+    }
+
     @Test func readsTheKeyForTheCheatSheet() throws {
         #expect(try Config(toml: "").sheetKey == .lshift)
         #expect(try Config(toml: "[cheatsheet]\nkey = \"rctrl\"").sheetKey == .rctrl)

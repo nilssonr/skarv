@@ -16,6 +16,8 @@ final class AppConnection: Thread, @unchecked Sendable {
         case failed(Set<WindowID>, ControlFailure)
         /// The app chose another frame than the place it was given.
         case refused(WindowID, place: Rect, chosen: Rect)
+        /// macOS or the app didn't let skarv move the window. Nil means that it works again.
+        case notPlaced(WindowID, error: Int32?)
     }
 
     private struct Shared {
@@ -51,6 +53,7 @@ final class AppConnection: Thread, @unchecked Sendable {
     /// How often a window that can't be moved yet was tried.
     private var attempts: [WindowID: Int] = [:]
     private static let maximumAttempts = 10
+    private var notPlaced: Set<WindowID> = []
     /// Kept until the app accepts that it is turned on again.
     private var pausedUI: EnhancedUI?
 
@@ -245,6 +248,7 @@ final class AppConnection: Thread, @unchecked Sendable {
             switch setFrame(place, of: id) {
             case .success(let chosen):
                 attempts[id] = nil
+                if notPlaced.remove(id) != nil { report(.notPlaced(id, error: nil)) }
                 if let chosen { report(.refused(id, place: place, chosen: chosen)) }
             case .failure(let error) where error.code == .cannotComplete:
                 // The app is busy. The place stays, unless it is replaced or cancelled.
@@ -261,7 +265,8 @@ final class AppConnection: Thread, @unchecked Sendable {
                 continue
             case .failure(let error):
                 attempts[id] = nil
-                SkarvApp.log.error("Window \(id) can't be placed: Accessibility error \(error.code.rawValue)")
+                notPlaced.insert(id)
+                report(.notPlaced(id, error: error.code.rawValue))
             }
             shared.withLock { if $0.places[id] == place { $0.places[id] = nil } }
         }

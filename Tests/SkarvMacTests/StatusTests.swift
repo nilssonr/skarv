@@ -32,10 +32,11 @@ struct StatusTests {
     @Test func saysWhichSettingsAreUsedAfterAMistake() {
         var config = LoadedConfig()
         config.take(.failure(.unreadable(path: "skarv.toml", reason: "no")))
-        #expect(Status(permission: .none, config: config).text.contains("Config: using the default settings, because skarv.toml"))
+        #expect(Status(permission: .none, config: config).text.contains("Config: using the default settings, because the file has a problem"))
+        #expect(config.problem == "skarv.toml can't be read: no. Correct it and save the file. Until then skarv uses the default settings.")
         config.take(.success(Config()))
         config.take(.failure(.unreadable(path: "skarv.toml", reason: "no")))
         let text = Status(permission: .none, config: config).text
-        #expect(text.contains("Config: using the settings from before the last change, because skarv.toml"))
+        #expect(text.contains("Config: using the settings from before, because the file has a problem"))
     }
 }

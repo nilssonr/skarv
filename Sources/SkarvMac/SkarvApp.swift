@@ -22,9 +22,11 @@ public enum SkarvApp {
         let tiler = Tiler(tracker: tracker, config: config.loaded.config, drag: drag)
         let border = FocusBorder(
             config.loaded.config.border, focused: { tiler.focusedOnDesktop }, refresh: { tracker.compareNow() })
+        var onTrackerUpdate = {}
         tracker.onUpdate = {
             tiler.update()
             border.watch(Set(tracker.table.listed.values.filter(\.isOnScreen).map(\.id)))
+            onTrackerUpdate()
         }
         border.start()
         // It would slide away with the old desktop, while the window stays on screen.
@@ -35,7 +37,9 @@ public enum SkarvApp {
         // Tells `done` the reason if the action can't be done.
         let perform = { (action: Action, done: @escaping (String?) -> Void) in
             switch action {
-            case .open(let app, let new): AppLauncher.open(app, new: new)
+            case .open(let app, let new):
+                Task { done(await AppLauncher.open(app, new: new)) }
+                return
             case .focus(let direction): tiler.focus(direction)
             case .warp(let direction): tiler.warp(direction)
             case .resize(let direction, let points): tiler.resize(direction, by: points)
@@ -45,11 +49,28 @@ public enum SkarvApp {
             }
             done(nil)
         }
+        let problems = Problems()
+        let problemPanel = ProblemPanel { problems.dismiss($0) }
+        problems.onChange = { problemPanel.show(problems.visible, on: screen(of: tiler.focused)) }
         let shortcuts = Shortcuts(config.loaded.config.shortcuts, perform: { action in
-            perform(action) { problem in
-                if let problem { log.error("\(problem, privacy: .public)") }
+            if case .open = action {} else if case .paused(let other) = tiler.state {
+                return problems.finished(actionWith: pausedText(other))
             }
+            perform(action) { problems.finished(actionWith: $0) }
         })
+        let findProblems = {
+            var found = [config.loaded.problem].compactMap(\.self) + shortcuts.problems
+            if mouse.hasFailed {
+                found.append(
+                    "macOS doesn't let skarv see clicks and modifier keys, so fn + drag and the cheat sheet don't work. "
+                        + "Shortcuts still do. skarv tries again every second.")
+            }
+            found += tracker.appsNotPlaced.map { app, error in
+                "skarv can't move a window of \(app) (Accessibility error \(error)). It still arranges the others. Restart \(app), "
+                    + "or let it float with [[float]] in the config."
+            }
+            problems.update(found)
+        }
         shortcuts.start()
         let sheet = CheatSheetPanel()
         let closeSheet = {
@@ -65,12 +86,15 @@ public enum SkarvApp {
         mouse.sheetKey = config.loaded.config.sheetKey
         mouse.onDoublePress = { if sheet.isOpen { closeSheet() } else { showSheet() } }
         config.onChange = {
+            tracker.forgetNotPlaced()
             tiler.use($0.config)
             border.use($0.config.border)
             shortcuts.use($0.config.shortcuts)
             mouse.sheetKey = $0.config.sheetKey
             if sheet.isOpen { showSheet() }
+            findProblems()
         }
+        onTrackerUpdate = findProblems
         config.start()
         let watcher = PermissionWatcher { permission in
             log.notice("Permission: \(String(describing: permission), privacy: .public)")
@@ -84,6 +108,7 @@ public enum SkarvApp {
                 border.update()
                 closeSheet()
             }
+            findProblems()
         }
         if watcher.permission == .none { Permission.request() }
         watcher.start()
@@ -92,7 +117,7 @@ public enum SkarvApp {
             do {
                 switch try Command(words: words) {
                 case .status:
-                    return Reply(succeeded: true, text: status(config.loaded, watcher, tracker, tiler, shortcuts, mouse))
+                    return Reply(succeeded: true, text: status(config.loaded, watcher, tracker, tiler, problems))
                 case .perform(let action):
                     watcher.check()
                     guard watcher.permission == .full else {
@@ -101,7 +126,7 @@ public enum SkarvApp {
                     }
                     tiler.checkForOthers()
                     if case .paused(let other) = tiler.state {
-                        return Reply(succeeded: false, text: "skarv doesn't control windows while \(other) is running")
+                        return Reply(succeeded: false, text: pausedText(other))
                     }
                     let problem = await withCheckedContinuation { answer in perform(action) { answer.resume(returning: $0) } }
                     return Reply(succeeded: problem == nil, text: problem ?? "")
@@ -126,6 +151,8 @@ public enum SkarvApp {
         withExtendedLifetime((lock, config, watcher, delegate, signals)) { app.run() }
     }
 
+    private static func pausedText(_ other: String) -> String { "skarv doesn't control windows while \(other) is running" }
+
     /// The display that has most of the window, or else the one with the menu bar.
     private static func screen(of window: WindowID?) -> NSScreen? {
         guard let main = NSScreen.screens.first else { return nil }
@@ -140,15 +167,12 @@ public enum SkarvApp {
 
     private static func status(
         _ loaded: LoadedConfig, _ watcher: PermissionWatcher,
-        _ tracker: WindowTracker, _ tiler: Tiler, _ shortcuts: Shortcuts, _ mouse: Mouse
+        _ tracker: WindowTracker, _ tiler: Tiler, _ current: Problems
     ) -> String {
         watcher.check()
-        var problems = shortcuts.problems.map { "Shortcut \($0)" }
+        var problems = current.all
         for case .open(let app, _) in loaded.config.shortcuts.map(\.action) where AppLauncher.find(app) == nil {
-            problems.append("The app \"\(app)\" wasn't found")
-        }
-        if mouse.hasFailed {
-            problems.append("fn + drag and the cheat sheet don't work, because macOS doesn't let skarv see clicks and modifier keys")
+            if !problems.contains(AppLauncher.notFound(app)) { problems.append(AppLauncher.notFound(app)) }
         }
         if Shortcuts.isSecureInputOn {
             problems.append("An app has secure input on, for example for a password. Shortcuts may not work until it is off")
