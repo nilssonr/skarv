@@ -41,16 +41,24 @@ final class DoublePressMonitor {
     }
 
     private func changed(_ key: SheetKey, _ flags: UInt, _ time: TimeInterval) {
-        let isDouble = filter.changed(
-            key, held: SheetKey.held(in: flags), others: flags & NSEvent.ModifierFlags.function.rawValue != 0, at: time,
-            inputs: Self.inputs)
+        // A drag that began before the first press isn't in `inputs`.
+        var others = flags & NSEvent.ModifierFlags.function.rawValue != 0 || NSEvent.pressedMouseButtons != 0
+        // When the main thread is late, `inputs` already has keys and clicks that came after this event.
+        if Self.lastInput > time { others = true }
+        let isDouble = filter.changed(key, held: SheetKey.held(in: flags), others: others, at: time, inputs: Self.inputs)
         if isDouble { onDoublePress() }
     }
 
+    private static let inputTypes: [CGEventType] = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+
     private static var inputs: UInt64 {
-        [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].reduce(0) {
-            $0 + UInt64(CGEventSource.counterForEventType(.combinedSessionState, eventType: $1))
-        }
+        inputTypes.reduce(0) { $0 + UInt64(CGEventSource.counterForEventType(.combinedSessionState, eventType: $1)) }
+    }
+
+    /// When the last key press or click was, on the clock that events use.
+    private static var lastInput: TimeInterval {
+        let ago = inputTypes.map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min()!
+        return ProcessInfo.processInfo.systemUptime - ago
     }
 }
 

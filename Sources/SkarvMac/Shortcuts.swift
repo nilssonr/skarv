@@ -13,7 +13,9 @@ final class Shortcuts {
     /// Never used twice, because a press can still be on its way when the shortcuts change.
     private var lastID: UInt32 = 0
     private var registered: [UInt32: (reference: EventHotKeyRef, bindings: [Binding])] = [:]
-    private var escape: (id: UInt32, reference: EventHotKeyRef, action: () -> Void)?
+    /// Without an action it is only kept until the key comes up.
+    private var escape: (id: UInt32, reference: EventHotKeyRef, action: (() -> Void)?)?
+    private var isEscapeDown = false
 
     /// While a password field has the keyboard, macOS may hold back shortcuts.
     static var isSecureInputOn: Bool { IsSecureEventInputEnabled() }
@@ -40,10 +42,14 @@ final class Shortcuts {
         register()
     }
 
-    /// Takes Escape away from the apps until this is called with nil.
+    /// Takes Escape away from the apps until this is called with nil. If Escape is down then, the app in front must not see it
+    /// repeat, so it is only given back when it comes up.
     func onEscape(_ action: (() -> Void)?) {
-        if let escape { UnregisterEventHotKey(escape.reference) }
-        escape = nil
+        if action == nil, isEscapeDown {
+            escape?.action = nil
+            return
+        }
+        releaseEscape()
         guard let action else { return }
         lastID += 1
         var reference: EventHotKeyRef?
@@ -54,6 +60,12 @@ final class Shortcuts {
             return
         }
         escape = (lastID, reference, action)
+    }
+
+    private func releaseEscape() {
+        if let escape { UnregisterEventHotKey(escape.reference) }
+        escape = nil
+        isEscapeDown = false
     }
 
     @objc private func register() {
@@ -117,7 +129,11 @@ final class Shortcuts {
 
     private func pressed(_ id: UInt32, _ eventModifiers: UInt32) {
         stopRepeating()
-        if let escape, escape.id == id { return escape.action() }
+        if let escape, escape.id == id {
+            isEscapeDown = true
+            escape.action?()
+            return
+        }
         guard let bindings = registered[id]?.bindings else { return }
         let flags = CGEventSource.flagsState(.combinedSessionState).rawValue
         SkarvApp.log.debug("Keys down: \(String(flags, radix: 16), privacy: .public), event: \(String(eventModifiers, radix: 16), privacy: .public)")
@@ -135,6 +151,10 @@ final class Shortcuts {
     /// The next shortcut can be pressed before the keys of the one before are up.
     private func released(_ id: UInt32) {
         if repeating?.id == id { stopRepeating() }
+        if let escape, escape.id == id {
+            isEscapeDown = false
+            if escape.action == nil { releaseEscape() }
+        }
     }
 
     /// macOS repeats a key that is held for typing, but not a shortcut. This uses the user's speed for typing.
