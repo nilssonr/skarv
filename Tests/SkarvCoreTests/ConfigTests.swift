@@ -39,7 +39,7 @@ struct ConfigTests {
     }
 
     @Test(arguments: [
-        ("[layuot]", 1, "unknown setting \"layuot\" in the file. Expected layout, shortcuts or float"),
+        ("[layuot]", 1, "unknown setting \"layuot\" in the file. Expected layout, shortcuts, float or minimum"),
         ("[layout]\ngaps = 4", 2, "unknown setting \"gaps\" in [layout]. Expected gap or padding"),
         ("[layout]\ngap = \"4\"", 2, "\"gap\" must be a number from 0 to 200"),
         ("[layout]\n\ngap = -1", 3, "\"gap\" must be a number from 0 to 200"),
@@ -63,5 +63,26 @@ struct ConfigTests {
     ])
     func aMistakeNamesTheLineAndWhatWasExpected(text: String, line: Int, message: String) {
         #expect(throws: ConfigError(line: line, message)) { try Config(toml: text) }
+    }
+
+    @Test func minimumSizesCanBeAddedAndChanged() throws {
+        #expect(Config().minimums.minimum(name: "Finder", bundle: "com.apple.finder") == Size(width: 600, height: 350))
+        #expect(Config().minimums.minimum(name: "Mail", bundle: "com.apple.mail") == nil)
+        let config = try Config(
+            toml: """
+                [[minimum]]
+                app = "Mail"
+                width = 900
+
+                [[minimum]]
+                app = "Finder"
+                width = 0
+                height = 0
+                """)
+        #expect(config.minimums.minimum(name: "Mail", bundle: "com.apple.mail") == Size(width: 900, height: 0))
+        #expect(config.minimums.minimum(name: "Finder", bundle: "com.apple.finder") == Size(width: 0, height: 0))
+        #expect(throws: ConfigError.self) { try Config(toml: "[[minimum]]\napp = \"Mail\"") }
+        #expect(throws: ConfigError.self) { try Config(toml: "[[minimum]]\nwidth = 5") }
+        #expect(throws: ConfigError.self) { try Config(toml: "[[minimum]]\napp = \"Mail\"\nwidth = -5") }
     }
 }

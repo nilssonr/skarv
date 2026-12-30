@@ -11,8 +11,8 @@ public struct LayoutTree: Equatable, Sendable {
     public init() {}
 
     /// Gives windows that arrive together about equally large places, in the same order.
-    public init(_ windows: [WindowID], in area: Rect, gap: Double) {
-        root = Node(windows[...], in: area, gap: gap)
+    public init(_ windows: [WindowID], in area: Rect, gap: Double, minimums: [WindowID: Size] = [:]) {
+        root = Node(windows[...], in: area, limits: SizeLimits(gap: gap, minimums: minimums))
     }
 
     /// From left to right and top to bottom, as far as the splits go.
@@ -20,25 +20,29 @@ public struct LayoutTree: Equatable, Sendable {
         root?.windows ?? []
     }
 
-    public func frames(in area: Rect, gap: Double) -> [WindowID: Rect] {
+    /// Windows get at least their minimum, unless that doesn't fit.
+    public func frames(in area: Rect, gap: Double, minimums: [WindowID: Size] = [:]) -> [WindowID: Rect] {
         var frames: [WindowID: Rect] = [:]
-        root?.visit(in: area, gap: gap) { frames[$0] = $1 }
+        root?.visit(in: area, limits: SizeLimits(gap: gap, minimums: minimums)) { frames[$0] = $1 }
         return frames
     }
 
     /// Adds a window by giving it the second half of another window's place. Without that window it shares
     /// the largest place. A wide place is split side by side, and a tall one top and bottom.
-    public mutating func insert(_ window: WindowID, beside neighbor: WindowID?, in area: Rect, gap: Double) {
+    public mutating func insert(
+        _ window: WindowID, beside neighbor: WindowID?, in area: Rect, gap: Double, minimums: [WindowID: Size] = [:]
+    ) {
         guard let root else {
             self.root = .window(window)
             return
         }
-        let frames = frames(in: area, gap: gap)
+        let frames = frames(in: area, gap: gap, minimums: minimums)
         guard frames[window] == nil else { return }
         // `windows` has a fixed order, so equally large places always give the same choice.
         let largest = windows.reversed().max { frames[$0]!.surface < frames[$1]!.surface }!
         let target = neighbor.flatMap { frames[$0] == nil ? nil : $0 } ?? largest
-        let direction = SplitDirection(for: frames[target]!)
+        let limits = SizeLimits(gap: gap, minimums: minimums)
+        let direction = SplitDirection(for: frames[target]!, target, window, limits: limits)
         self.root = root.replacing(target) {
             .split(direction, ratio: 0.5, first: .window(target), second: .window(window))
         }
@@ -46,11 +50,14 @@ public struct LayoutTree: Equatable, Sendable {
 
     /// Takes a window out of its place and puts it beside the target, by splitting the target's place. It
     /// arrives on the side that matches the direction, or keeps to the half that is nearest to where it was.
-    public mutating func warp(_ window: WindowID, _ direction: Direction, to target: WindowID, in area: Rect, gap: Double) {
-        guard window != target, let old = frames(in: area, gap: gap)[window], windows.contains(target) else { return }
+    public mutating func warp(
+        _ window: WindowID, _ direction: Direction, to target: WindowID, in area: Rect, gap: Double,
+        minimums: [WindowID: Size] = [:]
+    ) {
+        guard window != target, let old = frames(in: area, gap: gap, minimums: minimums)[window], windows.contains(target) else { return }
         remove(window)
-        let place = frames(in: area, gap: gap)[target]!
-        let split = SplitDirection(for: place)
+        let place = frames(in: area, gap: gap, minimums: minimums)[target]!
+        let split = SplitDirection(for: place, target, window, limits: SizeLimits(gap: gap, minimums: minimums))
         let isFirst =
             if split == direction.split {
                 direction.isBackward
@@ -76,18 +83,31 @@ public struct LayoutTree: Equatable, Sendable {
 }
 
 extension LayoutTree.Node {
-    init?(_ windows: ArraySlice<WindowID>, in area: Rect, gap: Double) {
+    init?(_ windows: ArraySlice<WindowID>, in area: Rect, limits: SizeLimits) {
         guard let window = windows.first else { return nil }
         guard windows.count > 1 else {
             self = .window(window)
             return
         }
-        let direction = SplitDirection(for: area)
-        let parts = area.split(direction, gap: gap)
         let half = windows.count / 2
-        self = .split(
-            direction, ratio: 0.5, first: Self(windows.prefix(half), in: parts.first, gap: gap)!,
-            second: Self(windows.dropFirst(half), in: parts.second, gap: gap)!)
+        func split(_ direction: SplitDirection) -> Self {
+            let parts = area.split(direction, gap: limits.gap)
+            return .split(
+                direction, ratio: 0.5, first: Self(windows.prefix(half), in: parts.first, limits: limits)!,
+                second: Self(windows.dropFirst(half), in: parts.second, limits: limits)!)
+        }
+        func fits(_ node: Self) -> Bool {
+            [SplitDirection.sideBySide, .topAndBottom].allSatisfy { node.needed($0, limits: limits) <= area.length($0) }
+        }
+        let direction = SplitDirection(for: area)
+        let usual = split(direction)
+        if fits(usual) {
+            self = usual
+            return
+        }
+        // Splits the other way if the windows only fit like that.
+        let other = split(direction == .sideBySide ? .topAndBottom : .sideBySide)
+        self = fits(other) ? other : usual
     }
 
     var windows: [WindowID] {
@@ -97,14 +117,14 @@ extension LayoutTree.Node {
         }
     }
 
-    func visit(in area: Rect, gap: Double, _ body: (WindowID, Rect) -> Void) {
+    func visit(in area: Rect, limits: SizeLimits, _ body: (WindowID, Rect) -> Void) {
         switch self {
         case .window(let id):
             body(id, area)
         case .split(let direction, let ratio, let first, let second):
-            let parts = area.split(direction, ratio: ratio, gap: gap)
-            first.visit(in: parts.first, gap: gap, body)
-            second.visit(in: parts.second, gap: gap, body)
+            let parts = Self.divide(area, direction, ratio: ratio, first, second, limits: limits)
+            first.visit(in: parts.first, limits: limits, body)
+            second.visit(in: parts.second, limits: limits, body)
         }
     }
 
@@ -128,5 +148,17 @@ extension LayoutTree.Node {
             guard let second = second.removing(window) else { return first }
             return .split(direction, ratio: ratio, first: first, second: second)
         }
+    }
+}
+
+extension SplitDirection {
+    /// Splits the other way if two windows only fit like that.
+    init(for area: Rect, _ first: WindowID, _ second: WindowID, limits: SizeLimits) {
+        func fits(_ direction: SplitDirection) -> Bool {
+            limits.minimum(of: first, direction) + limits.gap + limits.minimum(of: second, direction) <= area.length(direction)
+        }
+        let usual = SplitDirection(for: area)
+        let other: SplitDirection = usual == .sideBySide ? .topAndBottom : .sideBySide
+        self = !fits(usual) && fits(other) ? other : usual
     }
 }

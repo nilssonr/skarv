@@ -39,16 +39,18 @@ final class Tiler {
     private var lastCheck = -Double.infinity
     private var showing: Set<SpaceID> = []
     private var lastSwitch = -Double.infinity
-    /// Sizes that apps refused to go below. They are forgotten between resizes, because they can change, for
-    /// example when a sidebar is hidden.
-    private var minimums: [WindowID: Size] = [:]
+    /// Sizes that apps refused to go below.
+    private var refusals: [WindowID: Size] = [:]
+    /// Larger frames that apps chose, until it is clear that they stay. A starting app can just be slow.
+    private var unconfirmed: [WindowID: (place: Rect, chosen: Rect, since: Double)] = [:]
+    /// Refusals that were accepted at once during a resize. A slow app can be mistaken for one that refuses, so they are
+    /// asked again at the next resize.
+    private var hasty: Set<WindowID> = []
     private var lastResize = -Double.infinity
-    /// The places after the last resize. A busy app can refuse one of them much later.
-    private var resized: [WindowID: Rect] = [:]
-    /// Windows that got more space since the last resize. For a small difference once is enough, or two windows
-    /// could take turns.
-    private var grown: Set<WindowID> = []
     private static let resizeTime = 2.0
+    private static let confirmTime = 0.25
+    /// Smaller differences are no limit. A terminal rounds to whole characters, for example.
+    private static let smallestRefusal = 30.0
     /// A move that waits until the app says which of its windows are open.
     private var waitingMove: (id: UUID, window: ListedWindow, desktop: Int, done: (String?) -> Void)?
     private static let answerTime = 0.5
@@ -105,8 +107,20 @@ final class Tiler {
         // A full screen window comes back to its desktop, so it hasn't moved to another one.
         let fullScreen = displays.reduce(into: Set<SpaceID>()) { $0.formUnion($1.fullScreen) }
         let desktops = spaces.mapValues { $0.subtracting(fullScreen) }
+        // Also has those of a tab that was just closed.
+        let oldRefusals = refusals
+        confirmRefusals()
+        // A tab that was replaced isn't in `windows`, but the layout still needs its size for the new one.
+        let shown = Set(windows.map(\.id))
+        layout.minimums = layout.minimums.filter { !shown.contains($0.key) && layout.windows.contains($0.key) }
+            .merging(minimums(of: windows)) { _, new in new }
         let new = layout.update(screens: screens, windows: windows, spaces: desktops)
-        let newTargets = new.merging(layout.zoomedFrames(screens: screens)) { _, zoomed in zoomed }
+        for (tab, before) in layout.tabsBefore where refusals[tab] == nil {
+            refusals[tab] = oldRefusals[before]
+            if hasty.contains(before) { hasty.insert(tab) }
+        }
+        hasty.formIntersection(refusals.keys)
+        let newTargets = layout.frames(for: new, screens: screens)
         followFocus(showing: Set(screens.compactMap(\.desktop)))
         // A window can turn out to be a dialog after it got a place, also when its desktop no longer shows. It
         // goes back to where it was.
@@ -202,19 +216,24 @@ final class Tiler {
         guard state == .arranging, let window = focused, places[window] != nil, !layout.isZoomed(window),
             let displays = PrivateMacOS.displaySpaces()
         else { return }
-        startResize()
-        layout.resize(window, direction, by: points, minimums: minimums, screens: Self.screens(displays))
+        let now = ProcessInfo.processInfo.systemUptime
+        // What the app allows can have changed, for example because a sidebar was hidden. It is asked again.
+        if now - lastResize > Self.resizeTime {
+            for id in hasty.union([window]) { refusals[id] = nil }
+            hasty = []
+        }
+        lastResize = now
+        let current = layout.minimums
+        layout.minimums = minimums(of: Array(tracker.table.listed.values))
+        layout.resize(window, direction, by: points, current: current, screens: Self.screens(displays))
         update()
-        resized = places
     }
 
     func balance() {
         tracker.compareNow()
         guard state == .arranging, let window = focused, let displays = PrivateMacOS.displaySpaces() else { return }
-        startResize()
-        layout.balance(desktops: PrivateMacOS.spaces(of: window), minimums: minimums, screens: Self.screens(displays))
+        layout.balance(desktops: PrivateMacOS.spaces(of: window), screens: Self.screens(displays))
         update()
-        resized = places
     }
 
     func toggle(_ toggle: Action.Toggle) {
@@ -364,33 +383,62 @@ final class Tiler {
         }
     }
 
-    private func startResize() {
-        let now = ProcessInfo.processInfo.systemUptime
-        if now - lastResize > Self.resizeTime { minimums = [:] }
-        lastResize = now
-        grown = []
+    // MARK: Minimum sizes
+
+    private func minimums(of windows: [ListedWindow]) -> [WindowID: Size] {
+        var result: [WindowID: Size] = [:]
+        for window in windows {
+            let sizes = [
+                config.minimums.minimum(name: window.appName, bundle: bundle(of: window)), refusals[window.id],
+            ].compactMap(\.self)
+            if let first = sizes.first { result[window.id] = sizes.dropFirst().reduce(first) { $0.union($1) } }
+        }
+        return result
     }
 
-    /// An app kept its window larger than its place, so the window gets more space.
+    /// An app kept its window larger than it should be.
     private func refused(_ window: WindowID, place: Rect, chosen: Rect) {
-        let isRecent = ProcessInfo.processInfo.systemUptime - lastResize <= Self.resizeTime
-        guard state == .arranging, isRecent || resized[window] == place else { return }
-        let extra = (width: chosen.width - place.width, height: chosen.height - place.height)
-        guard extra.width >= 1 || extra.height >= 1 else { return }
-        // Terminals round to whole characters. That small difference is no limit.
-        var minimum = minimums[window] ?? Size(width: 0, height: 0)
-        if extra.width > 30 { minimum.width = chosen.width }
-        if extra.height > 30 { minimum.height = chosen.height }
-        minimums[window] = minimum
-        // A newer place is on its way, and gets its own answer.
-        guard targets[window] == place, !layout.isZoomed(window), let displays = PrivateMacOS.displaySpaces() else { return }
-        // Other windows never take space below a minimum, so a window can get that again after a neighbor took some.
-        let isFirstTime = grown.insert(window).inserted
+        guard state == .arranging, chosen.width - place.width >= 1 || chosen.height - place.height >= 1 else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        // While the user resizes, windows are not new, and edges should stop right away.
+        if now - lastResize <= Self.resizeTime, learn(window, place: place, chosen: chosen) {
+            hasty.insert(window)
+            return update()
+        }
+        if targets[window] == place { unconfirmed[window] = (place, chosen, now) }
+    }
+
+    /// Runs before every layout.
+    private func confirmRefusals() {
+        let listed = tracker.table.listed
+        refusals = refusals.filter { listed[$0.key] != nil }
+        for (id, refusal) in unconfirmed {
+            guard let window = listed[id], targets[id] == refusal.place else {
+                unconfirmed[id] = nil
+                continue
+            }
+            guard tracker.listedAt - refusal.since >= Self.confirmTime, window.isOnScreen else { continue }
+            unconfirmed[id] = nil
+            let (width, height) = (window.frame.width, window.frame.height)
+            guard abs(width - refusal.chosen.width) < 1, abs(height - refusal.chosen.height) < 1 else {
+                // It changed after the answer. If it is still too large, wait until that size stays.
+                if width - refusal.place.width > Self.smallestRefusal || height - refusal.place.height > Self.smallestRefusal {
+                    unconfirmed[id] = (refusal.place, window.frame, tracker.listedAt)
+                }
+                continue
+            }
+            _ = learn(id, place: refusal.place, chosen: refusal.chosen)
+        }
+    }
+
+    /// Remembers the width or height that is much larger than the place. Gives false if neither is.
+    private func learn(_ window: WindowID, place: Rect, chosen: Rect) -> Bool {
         let size = Size(
-            width: isFirstTime || extra.width > 30 ? chosen.width : 0, height: isFirstTime || extra.height > 30 ? chosen.height : 0)
-        layout.grow(window, to: size, minimums: minimums, screens: Self.screens(displays))
-        update()
-        resized = places
+            width: chosen.width - place.width > Self.smallestRefusal ? chosen.width : 0,
+            height: chosen.height - place.height > Self.smallestRefusal ? chosen.height : 0)
+        guard size.width > 0 || size.height > 0 else { return false }
+        refusals[window] = size.union(refusals[window] ?? size)
+        return true
     }
 
     private func neighbor(_ direction: Direction) -> (window: WindowID, target: WindowID)? {
@@ -411,11 +459,15 @@ final class Tiler {
     }
 
     private func isAppFloating(_ window: ListedWindow) -> Bool {
+        config.floating.contains(name: window.appName, bundle: bundle(of: window))
+    }
+
+    private func bundle(of window: ListedWindow) -> String {
         // An app that macOS doesn't know yet is looked up again next time. Some programs have no identifier.
         if bundles[window.app] == nil, let app = NSRunningApplication(processIdentifier: window.app) {
             bundles[window.app] = app.bundleIdentifier ?? (app.isFinishedLaunching ? "" : nil)
         }
-        return config.floating.contains(name: window.appName, bundle: bundles[window.app] ?? "")
+        return bundles[window.app] ?? ""
     }
 
     /// While the desktop is changing, and in Mission Control, macOS also lists windows of other desktops, and
@@ -443,8 +495,8 @@ final class Tiler {
         layout = Layout(gap: config.gap, padding: config.padding)
         places = [:]
         targets = [:]
+        unconfirmed = [:]
         originals = [:]
-        resized = [:]
         tracker.cancelPlaces()
     }
 

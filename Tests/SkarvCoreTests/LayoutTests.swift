@@ -70,8 +70,8 @@ struct LayoutTests {
         _ = update(screens: [left], windows: [window(1)])
         _ = update(screens: [left], windows: [window(2), window(1)])
         _ = update(screens: [left], windows: [window(3), window(2), window(1)])
-        layout.resize(2, .south, by: 100, minimums: [:], screens: [left])
-        layout.resize(2, .west, by: 100, minimums: [:], screens: [left])
+        layout.resize(2, .south, by: 100, screens: [left])
+        layout.resize(2, .west, by: 100, screens: [left])
         return update(screens: [left], windows: [window(1), window(2), window(3)])
     }
 
@@ -88,7 +88,7 @@ struct LayoutTests {
     @Test mutating func theOldPlaceIsForgottenIfTheOthersChanged() {
         _ = threeWindows()
         _ = update(screens: [left], windows: [window(1), window(3)], spaces: [2: [10]])
-        layout.resize(1, .east, by: 100, minimums: [:], screens: [left])
+        layout.resize(1, .east, by: 100, screens: [left])
         let changed = update(screens: [left], windows: [window(1), window(3)], spaces: [2: [10]])
         let frames = update(screens: [left], windows: [window(2), window(1), window(3)])
         #expect(frames[3] == changed[3])
@@ -114,12 +114,46 @@ struct LayoutTests {
     @Test mutating func aZoomedWindowFillsTheDesktopAndKeepsItsPlace() {
         let before = threeWindows()
         layout.toggleZoom(2)
-        #expect(layout.zoomedFrames(screens: [left]) == [2: Rect(x: 4, y: 40, width: 1792, height: 1125)])
+        #expect(layout.frames(for: before, screens: [left])[2] == Rect(x: 4, y: 40, width: 1792, height: 1125))
         #expect(update(screens: [left], windows: [window(1), window(2), window(3)]) == before)
         // Not while another desktop shows.
-        #expect(layout.zoomedFrames(screens: [showing(11)]).isEmpty)
+        #expect(layout.frames(for: [:], screens: [showing(11)]).isEmpty)
         layout.toggleZoom(2)
-        #expect(layout.zoomedFrames(screens: [left]).isEmpty)
+        #expect(layout.frames(for: before, screens: [left]) == before)
+    }
+
+    /// The minimums can't all fit on the screen, so windows overlap but stay on it.
+    @Test mutating func windowsThatNeedTooMuchOverlapOnTheScreen() {
+        let before = threeWindows()
+        layout.minimums = [1: Size(width: 1200, height: 0), 2: Size(width: 1000, height: 800), 3: Size(width: 0, height: 700)]
+        let places = update(screens: [left], windows: [window(1), window(2), window(3)])
+        let frames = layout.frames(for: places, screens: [left])
+        let area = Rect(x: 4, y: 40, width: 1792, height: 1125)
+        for (id, frame) in frames {
+            #expect(frame.width >= layout.minimums[id]!.width && frame.height >= layout.minimums[id]!.height)
+            #expect(frame.x >= area.x && frame.y >= area.y && frame.x + frame.width <= 1796 && frame.y + frame.height <= 1165)
+        }
+        // Nothing changes when it is done again, or when the minimums are gone.
+        #expect(layout.frames(for: update(screens: [left], windows: [window(1), window(2), window(3)]), screens: [left]) == frames)
+        layout.minimums = [:]
+        #expect(update(screens: [left], windows: [window(1), window(2), window(3)]) == before)
+    }
+
+    @Test mutating func anUpdateNamesTheTabThatWasReplaced() {
+        _ = update(screens: [left], windows: [window(1)])
+        _ = update(screens: [left], windows: [window(2)], spaces: [1: []])
+        #expect(layout.tabsBefore == [2: 1])
+        _ = update(screens: [left], windows: [window(2)], spaces: [1: []])
+        #expect(layout.tabsBefore.isEmpty)
+    }
+
+    @Test mutating func anotherTabNeedsTheSameSpace() {
+        layout.minimums = [1: Size(width: 1200, height: 0)]
+        let before = update(screens: [left], windows: [window(1, x: 10), window(2, x: 900)])
+        #expect(before[1]!.width == 1200)
+        let after = update(screens: [left], windows: [window(3, x: 10), window(2, x: 900)])
+        #expect(after == [3: before[1]!, 2: before[2]!])
+        #expect(layout.tabsBefore == [3: 1])
     }
 
     @Test mutating func zoomFollowsTabsAndEndsWithTheWindow() {

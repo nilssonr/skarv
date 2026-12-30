@@ -21,9 +21,13 @@ public struct Screen: Equatable, Sendable {
 public struct Layout: Sendable {
     public var gap: Double
     public var padding: Double
+    /// The sizes that windows need. The others can get smaller.
+    public var minimums: [WindowID: Size] = [:]
     private(set) var trees: [Place: LayoutTree] = [:]
     /// The windows of the last update, and those on other desktops as they were when they last showed.
     private var last: [ListedWindow] = []
+    /// The tabs that took over a place in the last update, each with the tab that had it before.
+    public private(set) var tabsBefore: [WindowID: WindowID] = [:]
     /// Windows that fill their desktop for now. Their place in the tree stays.
     private var zoomed: Set<WindowID> = []
     /// The trees as they were just before a window left that still exists, for example to go full screen.
@@ -54,10 +58,14 @@ public struct Layout: Sendable {
         if zoomed.remove(window) == nil { zoomed.insert(window) }
     }
 
-    /// The frames of the zoomed windows that are showing.
-    public func zoomedFrames(screens: [Screen]) -> [WindowID: Rect] {
-        var frames: [WindowID: Rect] = [:]
-        for window in zoomed { frames[window] = showing(window, screens)?.area }
+    /// Where windows go that have these places. A zoomed window fills its desktop, and one that needs more than its place
+    /// covers its neighbors.
+    public func frames(for places: [WindowID: Rect], screens: [Screen]) -> [WindowID: Rect] {
+        var frames = places
+        for (window, place) in places where zoomed.contains(window) || minimums[window] != nil {
+            guard let area = showing(window, screens)?.area else { continue }
+            frames[window] = zoomed.contains(window) ? area : place.enlarged(to: minimums[window]!, in: area)
+        }
         return frames
     }
 
@@ -81,24 +89,21 @@ public struct Layout: Sendable {
             guard let place = place(of: screen), let tree = trees[place], tree.windows.contains(window),
                 tree.windows.contains(target)
             else { continue }
-            trees[place]!.warp(window, direction, to: target, in: screen.area.inset(by: padding), gap: gap)
+            trees[place]!.warp(window, direction, to: target, in: screen.area.inset(by: padding), gap: gap, minimums: minimums)
             return true
         }
         return false
     }
 
-    /// Moves an edge of a window that is showing.
+    /// Moves an edge of a window that is showing. `current` are the minimums that gave the places on screen, if those were
+    /// others. The edge moves from where it is on screen.
     public mutating func resize(
-        _ window: WindowID, _ direction: Direction, by points: Double, minimums: [WindowID: Size], screens: [Screen]
+        _ window: WindowID, _ direction: Direction, by points: Double, current: [WindowID: Size]? = nil, screens: [Screen]
     ) {
         guard let (place, area) = showing(window, screens) else { return }
-        trees[place]!.resize(window, direction, by: points, in: area, limits: SizeLimits(gap: gap, minimums: minimums))
-    }
-
-    /// Makes room for a window that is larger than its place.
-    public mutating func grow(_ window: WindowID, to size: Size, minimums: [WindowID: Size], screens: [Screen]) {
-        guard let (place, area) = showing(window, screens) else { return }
-        trees[place]!.grow(window, to: size, in: area, limits: SizeLimits(gap: gap, minimums: minimums))
+        trees[place]!.resize(
+            window, direction, by: points, in: area, limits: SizeLimits(gap: gap, minimums: minimums),
+            current: SizeLimits(gap: gap, minimums: current ?? minimums))
     }
 
     private func showing(_ window: WindowID, _ screens: [Screen]) -> (Place, area: Rect)? {
@@ -111,10 +116,10 @@ public struct Layout: Sendable {
     }
 
     /// Gives all windows on these desktops, as far as they are showing, equally large places.
-    public mutating func balance(desktops: Set<SpaceID>, minimums: [WindowID: Size], screens: [Screen]) {
+    public mutating func balance(desktops: Set<SpaceID>, screens: [Screen]) {
         for screen in screens {
             guard let place = place(of: screen), desktops.contains(place.desktop) else { continue }
-            trees[place]?.balance(in: screen.area.inset(by: padding), limits: SizeLimits(gap: gap, minimums: minimums))
+            trees[place]?.balance()
         }
     }
 
@@ -133,12 +138,18 @@ public struct Layout: Sendable {
         trees = trees.filter { place, _ in screens.contains { $0.id == place.screen } }
 
         // Another tab of the same window has its own number, but it is where the one before was.
+        tabsBefore = [:]
         for old in last where !present.contains(old.id) {
             let arrived = windows.first { window in
                 window.isAnotherTab(of: old) && !trees.values.contains { $0.windows.contains(window.id) }
             }
             guard let arrived else { continue }
-            for place in showing { trees[place]?.replace(old.id, with: arrived.id) }
+            for place in showing where trees[place]?.windows.contains(old.id) == true {
+                trees[place]!.replace(old.id, with: arrived.id)
+                tabsBefore[arrived.id] = old.id
+                // It is in the same window, so it needs the same space.
+                if let size = minimums[old.id] { minimums[arrived.id] = size.union(minimums[arrived.id] ?? size) }
+            }
             if zoomed.remove(old.id) != nil { zoomed.insert(arrived.id) }
             tabChanged(from: old.id, to: arrived.id)
         }
@@ -188,14 +199,14 @@ public struct Layout: Sendable {
             // The frontmost of the windows that were there already is the one that had focus.
             if var neighbor = windows.first(where: { tree.windows.contains($0.id) })?.id {
                 for id in arrived {
-                    tree.insert(id, beside: neighbor, in: area, gap: gap)
+                    tree.insert(id, beside: neighbor, in: area, gap: gap, minimums: minimums)
                     neighbor = id
                 }
             } else {
-                tree = LayoutTree(arrived, in: area, gap: gap)
+                tree = LayoutTree(arrived, in: area, gap: gap, minimums: minimums)
             }
             trees[place] = tree
-            frames.merge(tree.frames(in: area, gap: gap)) { first, _ in first }
+            frames.merge(tree.frames(in: area, gap: gap, minimums: minimums)) { first, _ in first }
         }
         trees = trees.filter { !$0.value.windows.isEmpty }
         zoomed.formIntersection(self.windows)
