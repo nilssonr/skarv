@@ -147,8 +147,8 @@ final class Shortcuts {
             if flags & CGEventFlags.maskControl.rawValue != 0 { passOn(code, bindings[0].shortcut, flags) }
             return
         }
-        if case .navigate = binding.action, let app = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-            Tmux.client(below: app) != nil
+        if case .navigate = binding.action, let app = Self.keyboardApp,
+            !Tmux.clients(below: app).isEmpty
         {
             // tmux runs `skarv navigate` when it has no pane left in this direction.
             return passOn(code, binding.shortcut, flags)
@@ -159,9 +159,21 @@ final class Shortcuts {
         if binding.action.repeats, !binding.shortcut.modifiers.isEmpty { startRepeating(binding, id) }
     }
 
-    /// Gives a key to the app in front. macOS doesn't take it as a shortcut again, because it goes straight to the app.
+    /// The app that gets what the user types. A panel such as Spotlight can have the keyboard while another app is in front.
+    private static var keyboardApp: AppID? {
+        var value: CFTypeRef?
+        let error = AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute as CFString, &value)
+        guard error == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID() else {
+            SkarvApp.log.info("macOS didn't say which app has the keyboard (error \(error.rawValue)), so it is the one in front")
+            return NSWorkspace.shared.frontmostApplication?.processIdentifier
+        }
+        var app: pid_t = 0
+        return AXUIElementGetPid(value as! AXUIElement, &app) == .success ? app : nil
+    }
+
+    /// Gives a key to the app that has the keyboard. macOS doesn't take it as a shortcut again, because it goes straight to the app.
     private func passOn(_ code: UInt32, _ shortcut: Shortcut, _ flags: UInt64) {
-        guard let app = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
+        guard let app = Self.keyboardApp else { return }
         let source = CGEventSource(stateID: .privateState)
         for isDown in [true, false] {
             guard let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: isDown) else { return }

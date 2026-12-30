@@ -123,9 +123,12 @@ bind -T copy-mode-vi C-k if-shell -F '#{pane_at_top}' { run-shell -b '~/.local/b
 bind -T copy-mode-vi C-l if-shell -F '#{pane_at_right}' { run-shell -b '~/.local/bin/skarv navigate east' } { select-pane -R }
 ```
 
-If you use nvim, add this to its config, after your plugins:
+If you use nvim, add this to its config:
 
 ```lua
+-- Without this, vim-tmux-navigator takes the keys back when it loads.
+vim.g.tmux_navigator_no_mappings = 1
+
 for key, to in pairs({
     h = { "left", "-L", "west" },
     j = { "bottom", "-D", "south" },
@@ -144,9 +147,10 @@ end
 ```
 
 - **vim-tmux-navigator:** these lines replace its keys, which go back to the first pane after the last one.
+- **Copy mode with emacs keys:** tmux uses these unless `mode-keys` is `vi`. Then write `copy-mode` instead of `copy-mode-vi` in the last four lines.
 - **What you give up:** outside tmux, these keys always go to another window, so ctrl+l doesn't clear the shell. They still work with right ctrl.
-- **Not included:** tmux on another computer over ssh, nvim outside tmux, and a tmux server with its own socket (`tmux -L`), where the pane on the near side isn't selected.
-- **Terminals with several windows or tabs in one process:** skarv can't tell which of them runs tmux, so all of them get the key. In Ghostty, windows opened with `new = true` have their own process.
+- **Not included:** tmux on another computer over ssh, nvim outside tmux, and a tmux server with its own socket (`tmux -L`), where the pane on the near side isn't selected. With `pane-scrollbars` on, tmux doesn't see that a pane is at the side with the scrollbar, so the keys don't leave tmux there.
+- **Terminals with several windows or tabs in one process:** skarv can't tell which of them runs tmux, so all of them get the key, and the pane on the near side may not be selected. In Ghostty, windows opened with `new = true` have their own process.
 
 ## Commands
 

@@ -5,7 +5,7 @@ import Testing
 @testable import SkarvMac
 
 struct TmuxTests {
-    @Test func findsTheWindowOfAClientUnlessAPaneIsZoomed() {
+    @Test func findsTheWindowOfAClientUnlessItsPaneMustStay() {
         let clients = "70 @1 0\n701 @2 0\n702 @3 1\n"
         #expect(Tmux.window(of: 701, in: clients) == "@2")
         #expect(Tmux.window(of: 702, in: clients) == nil)
@@ -13,11 +13,11 @@ struct TmuxTests {
     }
 
     @Test func entersAtTheNearestPane() {
-        #expect(Direction.allCases.map(Tmux.pane) == ["{right}", "{top}", "{bottom}", "{left}"])
+        #expect(Direction.allCases.map(Tmux.edge) == ["right", "top", "bottom", "left"])
     }
 
     @Test func findsAProcessBelowAnother() throws {
-        #expect(Tmux.client(below: getpid(), named: "sleep") == nil)
+        #expect(Tmux.clients(below: getpid(), named: "sleep").isEmpty)
         // The shell stays in between, as in a terminal.
         let shell = Process()
         shell.executableURL = URL(filePath: "/bin/sh")
@@ -26,7 +26,7 @@ struct TmuxTests {
         defer { shell.terminate() }
         var found: pid_t?
         for _ in 0..<100 where found == nil {
-            found = Tmux.client(below: getpid(), named: "sleep")
+            found = Tmux.clients(below: getpid(), named: "sleep").first
             usleep(20_000)
         }
         let sleep = try #require(found)
