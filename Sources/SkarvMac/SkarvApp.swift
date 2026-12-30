@@ -53,10 +53,12 @@ public enum SkarvApp {
         let problemPanel = ProblemPanel { problems.dismiss($0) }
         problems.onChange = { problemPanel.show(problems.visible, on: screen(of: tiler.focused)) }
         let shortcuts = Shortcuts(config.loaded.config.shortcuts, perform: { action in
-            if case .open = action {} else if case .paused(let other) = tiler.state {
-                return problems.finished(actionWith: pausedText(other))
+            let done = problems.startAction()
+            if case .open = action {} else {
+                guard tracker.isRunning else { return done(noPermissionText) }
+                if case .paused(let other) = tiler.state { return done(pausedText(other)) }
             }
-            perform(action) { problems.finished(actionWith: $0) }
+            perform(action, done)
         })
         let findProblems = {
             var found = [config.loaded.problem].compactMap(\.self) + shortcuts.problems
@@ -65,12 +67,13 @@ public enum SkarvApp {
                     "macOS doesn't let skarv see clicks and modifier keys, so fn + drag and the cheat sheet don't work. "
                         + "Shortcuts still do. skarv tries again every second.")
             }
-            found += tracker.appsNotPlaced.map { app, error in
+            found += tracker.appsNotPlaced(among: tiler.arranged).map { app, error in
                 "skarv can't move a window of \(app) (Accessibility error \(error)). It still arranges the others. Restart \(app), "
                     + "or let it float with [[float]] in the config."
             }
             problems.update(found)
         }
+        shortcuts.onRegister = findProblems
         shortcuts.start()
         let sheet = CheatSheetPanel()
         let closeSheet = {
@@ -86,13 +89,14 @@ public enum SkarvApp {
         mouse.sheetKey = config.loaded.config.sheetKey
         mouse.onDoublePress = { if sheet.isOpen { closeSheet() } else { showSheet() } }
         config.onChange = {
-            tracker.forgetNotPlaced()
             tiler.use($0.config)
             border.use($0.config.border)
             shortcuts.use($0.config.shortcuts)
             mouse.sheetKey = $0.config.sheetKey
             if sheet.isOpen { showSheet() }
             findProblems()
+            // Otherwise it would look as if the file was accepted this time.
+            if let problem = $0.problem { problems.showAgain(problem) }
         }
         onTrackerUpdate = findProblems
         config.start()
@@ -121,8 +125,7 @@ public enum SkarvApp {
                 case .perform(let action):
                     watcher.check()
                     guard watcher.permission == .full else {
-                        return Reply(
-                            succeeded: false, text: "skarv doesn't have full permission to control windows. See `skarv status`")
+                        return Reply(succeeded: false, text: noPermissionText)
                     }
                     tiler.checkForOthers()
                     if case .paused(let other) = tiler.state {
@@ -150,6 +153,8 @@ public enum SkarvApp {
 
         withExtendedLifetime((lock, config, watcher, delegate, signals)) { app.run() }
     }
+
+    private static let noPermissionText = "skarv doesn't have full permission to control windows. See `skarv status`"
 
     private static func pausedText(_ other: String) -> String { "skarv doesn't control windows while \(other) is running" }
 

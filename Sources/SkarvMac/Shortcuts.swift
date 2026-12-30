@@ -7,6 +7,8 @@ import SkarvCore
 final class Shortcuts {
     /// Shortcuts that don't work, with the reason.
     private(set) var problems: [String] = []
+    /// Called after the shortcuts were registered, also when the keyboard layout changed.
+    var onRegister: () -> Void = {}
     private var bindings: [Binding]
     private let perform: (Action) -> Void
     private var repeating: (id: UInt32, timer: Timer)?
@@ -97,6 +99,7 @@ final class Shortcuts {
             }
             registered[id] = (reference, group)
         }
+        onRegister()
     }
 
     private static let signature: OSType = 0x736B_7276  // "skrv"

@@ -43,6 +43,25 @@ struct ProblemsTests {
         #expect(problems.visible == ["no desktop 9"])
     }
 
+    @Test func anOlderActionThatWorksDoesNotHideANewerProblem() {
+        let problems = Problems()
+        let open = problems.startAction()
+        let move = problems.startAction()
+        move("no desktop 9")
+        open(nil)
+        #expect(problems.visible == ["no desktop 9"])
+        problems.startAction()(nil)
+        #expect(problems.all.isEmpty)
+    }
+
+    @Test func anotherFailedAttemptShowsTheProblemAgain() {
+        let problems = Problems()
+        problems.update(["config"])
+        problems.dismiss("config")
+        problems.showAgain("config")
+        #expect(problems.visible == ["config"])
+    }
+
     @Test func theProblemOfAnActionGoesAwayByItself() async throws {
         let problems = Problems(duration: 0.05)
         problems.finished(actionWith: "no desktop 9")

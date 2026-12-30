@@ -229,6 +229,9 @@ final class Tiler {
         return tracker.table.listed.values.contains { $0.app == front && $0.isOnScreen }
     }
 
+    /// All windows in the layout, also on desktops that aren't showing.
+    var arranged: Set<WindowID> { layout.windows }
+
     // MARK: Actions
 
     /// The front window of the app that has the keyboard.

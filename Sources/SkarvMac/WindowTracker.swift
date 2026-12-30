@@ -15,6 +15,8 @@ final class WindowTracker {
     private var notPlaced: [WindowID: Int32] = [:]
     private var connections: [AppID: AppConnection] = [:]
     private var timer: Timer?
+    /// Only while skarv has full permission.
+    var isRunning: Bool { timer != nil }
     /// Called after every comparison, and when skarv gained control of windows.
     var onUpdate: () -> Void = {}
     var onClosed: (WindowID) -> Void = { _ in }
@@ -42,12 +44,9 @@ final class WindowTracker {
         notPlaced = [:]
     }
 
-    /// After a change of the config an app may float. If skarv still can't move its windows, it notices again.
-    func forgetNotPlaced() { notPlaced = [:] }
-
-    /// The names of the apps, and one of the errors for each.
-    var appsNotPlaced: [(name: String, error: Int32)] {
-        let windows = notPlaced.keys.sorted().compactMap { table.listed[$0] }
+    /// The names of the apps with one of these windows that couldn't be moved, and one of the errors for each.
+    func appsNotPlaced(among windows: Set<WindowID>) -> [(name: String, error: Int32)] {
+        let windows = notPlaced.keys.filter(windows.contains).sorted().compactMap { table.listed[$0] }
         return Dictionary(windows.map { ($0.appName, notPlaced[$0.id]!) }) { first, _ in first }.sorted { $0.key < $1.key }
             .map { ($0.key, $0.value) }
     }
@@ -150,6 +149,10 @@ final class WindowTracker {
         case .refused(let window, let place, let chosen):
             onRefused(window, place, chosen)
         case .notPlaced(let window, let error):
+            // Also for windows outside the layout, which get no message on screen.
+            if let error, notPlaced[window] != error {
+                SkarvApp.log.error("Window \(window) can't be placed: Accessibility error \(error)")
+            }
             notPlaced[window] = error
         }
     }
