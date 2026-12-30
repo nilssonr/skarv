@@ -12,11 +12,21 @@ public enum Permission: Equatable, Sendable {
     public static var current: Permission {
         guard AXIsProcessTrusted() else { return .none }
         // Before 27.3 there was only one kind of access.
-        guard #available(macOS 27.3, *) else { return .full }
+        guard #available(macOS 27.3, *) else { return isRefused ? .none : .full }
         let options = [
             kAXTrustedCheckOptionTargetBundleIdentifier: kAXTrustedCheckTargetAllApplications
         ]
-        return AXIsProcessTrustedWithOptions(options as CFDictionary) ? .full : .chosenAppsOnly
+        guard AXIsProcessTrustedWithOptions(options as CFDictionary) else { return .chosenAppsOnly }
+        return isRefused ? .none : .full
+    }
+
+    /// After `tccutil reset`, macOS still tells a running app that it is trusted, but refuses all it asks for. The Dock
+    /// always runs, so it is asked for something small. Other errors, for example when it is busy, say nothing.
+    private static var isRefused: Bool {
+        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return false }
+        var role: CFTypeRef?
+        let element = AXUIElementCreateApplication(dock.processIdentifier)
+        return AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role) == .apiDisabled
     }
 
     /// Lets macOS know that skarv wants access, so that it can be picked in System Settings.
