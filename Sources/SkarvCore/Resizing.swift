@@ -39,6 +39,17 @@ extension LayoutTree {
             of: window, direction.split, by: change, in: area, limits: limits, current: current ?? limits) ?? root
     }
 
+    /// Moves the edge on one side of the window to a position. Nothing happens at the edge of the screen, where no other
+    /// window shares it.
+    mutating func moveEdge(
+        _ side: Direction, of window: WindowID, to position: Double, in area: Rect, limits: SizeLimits, current: SizeLimits
+    ) {
+        guard let place = frames(in: area, gap: current.gap, minimums: current.minimums)[window] else { return }
+        root = root?.movingEdge(
+            of: window, side.split, by: position - place.edge(side), in: area, limits: limits, current: current,
+            isFirst: !side.isBackward) ?? root
+    }
+
     /// Gives every window an equally large place. Windows that need more still get that.
     mutating func balance() {
         root = root?.balanced
@@ -74,9 +85,10 @@ extension LayoutTree.Node {
         return area.split(direction, ratio: length / available, gap: limits.gap)
     }
 
-    /// Gives nil if no split in this direction has the window.
+    /// Gives nil if no split in this direction has the window. With `isFirst`, only splits count that have it on that side.
     fileprivate func movingEdge(
-        of window: WindowID, _ direction: SplitDirection, by change: Double, in area: Rect, limits: SizeLimits, current: SizeLimits
+        of window: WindowID, _ direction: SplitDirection, by change: Double, in area: Rect, limits: SizeLimits, current: SizeLimits,
+        isFirst wanted: Bool? = nil
     ) -> Self? {
         guard case .split(let own, let ratio, let first, let second) = self else { return nil }
         let isFirst = first.windows.contains(window)
@@ -84,10 +96,11 @@ extension LayoutTree.Node {
         let parts = Self.divide(area, own, ratio: ratio, first, second, limits: current)
         let inner = (isFirst ? first : second)
             .movingEdge(
-                of: window, direction, by: change, in: isFirst ? parts.first : parts.second, limits: limits, current: current)
+                of: window, direction, by: change, in: isFirst ? parts.first : parts.second, limits: limits, current: current,
+                isFirst: wanted)
         if let inner { return .split(own, ratio: ratio, first: isFirst ? inner : first, second: isFirst ? second : inner) }
 
-        guard own == direction else { return nil }
+        guard own == direction, wanted == nil || wanted == isFirst else { return nil }
         let length = parts.first.length(own)
         let available = length + parts.second.length(own)
         let (lowest, highest) = (first.needed(own, limits: limits), available - second.needed(own, limits: limits))

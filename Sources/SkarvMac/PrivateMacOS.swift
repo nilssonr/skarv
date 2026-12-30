@@ -46,6 +46,13 @@ enum PrivateMacOS {
         return Set(spaces as? [SpaceID] ?? [])
     }
 
+    /// The window that a click here would go to. Takes far less than a millisecond, and works on every thread.
+    static func window(at point: CGPoint) -> WindowID? {
+        var (point, pointInWindow, window, owner) = (point, CGPoint.zero, CGWindowID(), Int32())
+        let error = CGSFindWindowAndOwner(CGSMainConnectionID(), 0, 1, 0, &point, &pointInWindow, &window, &owner)
+        return error == .success && window != 0 ? window : nil
+    }
+
     static func startDrag(of window: WindowID) { CoreDockSendDragWindowMessage(1, window) }
 
     static func endDrag(of window: WindowID) { CoreDockSendDragWindowMessage(2, window) }
