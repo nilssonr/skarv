@@ -52,6 +52,24 @@ struct MouseFilterTests {
         expect(filter.released(.right, at: b), true, nil)
     }
 
+    @Test func theOtherButtonAlsoDoesNothingAfterFnWasReleased() {
+        var filter = MouseFilter()
+        _ = filter.pressed(.left, at: a, withFn: true) { 7 }
+        expect(filter.pressed(.right, at: a, withFn: false) { 8 }, true, nil)
+        expect(filter.released(.right, at: b), true, nil)
+        expect(filter.released(.left, at: b), true, .ended(b))
+    }
+
+    /// The release can go to another user's session.
+    @Test func aDragWithoutAReleaseEndsAtTheNextClick() {
+        var filter = MouseFilter()
+        _ = filter.pressed(.left, at: a, withFn: true) { 7 }
+        _ = filter.dragged(.left, to: b)
+        expect(filter.pressed(.left, at: a, withFn: false) { 7 }, false, .ended(b))
+        expect(filter.dragged(.left, to: b), false, nil)
+        expect(filter.released(.left, at: b), false, nil)
+    }
+
     @Test func aResetTellsIfADragWasGoingOn() {
         var filter = MouseFilter()
         var wasDragging = filter.reset()

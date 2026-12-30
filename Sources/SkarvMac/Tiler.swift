@@ -65,7 +65,8 @@ final class Tiler {
         var start: Point
         /// At the start.
         var frame: Rect
-        var isTiled: Bool
+        /// The place that a tiled window had at the start, or the first one it got after that.
+        var place: Rect?
         var corner: Corner
         /// What the app allows, as far as it is known.
         var minimum: Size
@@ -298,16 +299,19 @@ final class Tiler {
     }
 
     private func beginMouseDrag(of window: WindowID, _ button: MouseButton, at point: Point) {
-        returning = nil
         tracker.compareNow()
         guard state == .arranging, !drag.isActive, let listed = tracker.table.listed[window], listed.isOnScreen,
             let traits = tracker.table.controlled[window]
         else { return }
         if button == .right, !traits.isResizable || layout.isZoomed(window) { return }
+        SkarvApp.log.debug("fn + drag started on window \(window), \(self.places[window] == nil ? "without" : "with", privacy: .public) a place")
         let smallest = Size(width: 100, height: 100)
+        let known = smallest.union(minimums(of: [listed])[window] ?? smallest)
+        // The window may be smaller than that already. It must not grow when the drag starts.
+        let minimum = Size(width: min(known.width, listed.frame.width), height: min(known.height, listed.frame.height))
         mouse = MouseDrag(
-            window: window, button: button, start: point, frame: listed.frame, isTiled: places[window] != nil,
-            corner: Corner(of: listed.frame, nearestTo: point), minimum: smallest.union(minimums(of: [listed])[window] ?? smallest))
+            window: window, button: button, start: point, frame: listed.frame, place: places[window],
+            corner: Corner(of: listed.frame, nearestTo: point), minimum: minimum)
     }
 
     private func continueMouseDrag(to point: Point) {
@@ -320,13 +324,17 @@ final class Tiler {
             frame.x += change.x
             frame.y += change.y
             tracker.place([mouse.window: frame])
-        case .right where !mouse.isTiled:
-            tracker.place([mouse.window: mouse.frame.moving(mouse.corner, by: change, minimum: mouse.minimum)])
         case .right:
-            guard places[mouse.window] != nil, let displays = PrivateMacOS.displaySpaces() else { return }
+            guard let place = places[mouse.window] else {
+                return tracker.place([mouse.window: mouse.frame.moving(mouse.corner, by: change, minimum: mouse.minimum)])
+            }
+            // The edges move from the place, because the window itself can be somewhere else.
+            let start = mouse.place ?? place
+            self.mouse!.place = start
+            guard let displays = PrivateMacOS.displaySpaces() else { return }
             let current = prepareResize(of: mouse.window)
             let corner = Point(
-                x: mouse.frame.edge(mouse.corner.horizontal) + change.x, y: mouse.frame.edge(mouse.corner.vertical) + change.y)
+                x: start.edge(mouse.corner.horizontal) + change.x, y: start.edge(mouse.corner.vertical) + change.y)
             layout.moveCorner(mouse.corner, of: mouse.window, to: corner, current: current, screens: Self.screens(displays))
             update()
         }
@@ -335,7 +343,8 @@ final class Tiler {
     private func endMouseDrag() {
         guard let mouse else { return }
         self.mouse = nil
-        guard mouse.button == .left, mouse.isTiled, mouse.hasMoved, let place = targets[mouse.window] else { return }
+        SkarvApp.log.debug("fn + drag ended on window \(mouse.window)")
+        guard mouse.button == .left, mouse.hasMoved, let place = targets[mouse.window] else { return }
         returning = (mouse.window, ProcessInfo.processInfo.systemUptime + Self.returnTime)
         tracker.place([mouse.window: place])
     }
@@ -345,9 +354,12 @@ final class Tiler {
     private var isMouseMovingTile: Bool {
         let listed = tracker.table.listed
         if let mouse {
-            if listed[mouse.window]?.isOnScreen == true { return mouse.isTiled && mouse.button == .left }
-            // It was closed.
-            self.mouse = nil
+            if listed[mouse.window]?.isOnScreen != true {
+                // It was closed.
+                self.mouse = nil
+            } else if mouse.button == .left, places[mouse.window] != nil {
+                return true
+            }
         }
         guard let back = returning else { return false }
         if let window = listed[back.window], window.isOnScreen, let place = targets[back.window],
@@ -516,7 +528,7 @@ final class Tiler {
 
     /// An app kept its window larger than it should be.
     private func refused(_ window: WindowID, place: Rect, chosen: Rect) {
-        if let mouse, mouse.window == window, !mouse.isTiled {
+        if let mouse, mouse.window == window, places[window] == nil {
             // The next step of the drag uses this, so that the opposite corner stays where it is.
             if chosen.width - place.width > Self.smallestRefusal { self.mouse!.minimum.width = chosen.width }
             if chosen.height - place.height > Self.smallestRefusal { self.mouse!.minimum.height = chosen.height }

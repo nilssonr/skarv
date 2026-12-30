@@ -22,6 +22,8 @@ public struct MouseFilter: Sendable {
 
     /// The button that moves or resizes a window now.
     private var active: MouseButton?
+    /// The last point of that drag.
+    private var last = Point(x: 0, y: 0)
     /// Buttons that were pressed without the app knowing. It must not see them come up either.
     private var taken: Set<MouseButton> = []
 
@@ -31,21 +33,29 @@ public struct MouseFilter: Sendable {
     public mutating func pressed(
         _ button: MouseButton, at point: Point, withFn: Bool, window: () -> WindowID?
     ) -> (isTaken: Bool, event: Event?) {
-        guard withFn else { return (false, nil) }
-        // The other button does nothing during a drag.
+        // It can't go down twice, so macOS sent its release elsewhere, for example to another user's session.
+        if active == button {
+            let end = last
+            self = MouseFilter()
+            return (false, .ended(end))
+        }
+        // The other button does nothing during a drag, also when fn was released.
         if active != nil {
             taken.insert(button)
             return (true, nil)
         }
-        guard let window = window() else { return (false, nil) }
+        guard withFn, let window = window() else { return (false, nil) }
         active = button
+        last = point
         taken.insert(button)
         return (true, .began(window, button, point))
     }
 
     /// The drag goes on when fn is released before the button.
     public mutating func dragged(_ button: MouseButton, to point: Point) -> (isTaken: Bool, event: Event?) {
-        (taken.contains(button), active == button ? .moved(point) : nil)
+        guard active == button else { return (taken.contains(button), nil) }
+        last = point
+        return (true, .moved(point))
     }
 
     public mutating func released(_ button: MouseButton, at point: Point) -> (isTaken: Bool, event: Event?) {
