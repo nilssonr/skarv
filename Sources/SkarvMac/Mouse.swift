@@ -74,8 +74,11 @@ private final class MouseTap: Thread, @unchecked Sendable {
 
     // Used only on this thread.
     private var port: CFMachPort?
-    /// Only on during a drag, so that skarv sees no other keys.
+    /// Only on during a drag, and until the Escape that cancelled it comes up, so that skarv sees no other keys.
     private var keyPort: CFMachPort?
+    private var isDragging = false
+    /// Escape cancelled a drag and is still down. The app must not see it repeat.
+    private var isEscapeTaken = false
     private var filter = MouseFilter()
     private var last = Point(x: 0, y: 0)
 
@@ -116,7 +119,7 @@ private final class MouseTap: Thread, @unchecked Sendable {
             let tap = Unmanaged<MouseTap>.fromOpaque(context!).takeUnretainedValue()
             return tap.takes(event, type) ? nil : Unmanaged.passUnretained(event)
         }
-        keyPort = makePort(for: [.keyDown]) { _, type, event, context in
+        keyPort = makePort(for: [.keyDown, .keyUp]) { _, type, event, context in
             let tap = Unmanaged<MouseTap>.fromOpaque(context!).takeUnretainedValue()
             return tap.takesKey(event, type) ? nil : Unmanaged.passUnretained(event)
         }
@@ -145,9 +148,22 @@ private final class MouseTap: Thread, @unchecked Sendable {
 
     /// Escape cancels the drag. If macOS turned this tap off, the next drag turns it on again.
     private func takesKey(_ event: CGEvent, _ type: CGEventType) -> Bool {
-        guard type == .keyDown, event.getIntegerValueField(.keyboardEventKeycode) == 53, filter.cancel() else { return false }
-        send(.cancelled, last)
-        return true
+        guard type == .keyDown || type == .keyUp else {
+            isEscapeTaken = false
+            return false
+        }
+        guard event.getIntegerValueField(.keyboardEventKeycode) == 53 else { return false }
+        if type == .keyDown, filter.cancel() {
+            isEscapeTaken = true
+            send(.cancelled, last)
+            return true
+        }
+        guard isEscapeTaken else { return false }
+        if type == .keyDown, event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return true }
+        // It came up, or it is pressed again because macOS sent its release elsewhere. That press is for the app.
+        isEscapeTaken = false
+        switchKeyPort()
+        return type == .keyUp
     }
 
     private func takes(_ event: CGEvent, _ type: CGEventType) -> Bool {
@@ -169,7 +185,9 @@ private final class MouseTap: Thread, @unchecked Sendable {
         default:
             // The tap was turned off. `connect` turns it on again if skarv still has permission.
             SkarvApp.log.notice("macOS turned off the mouse tap (\(type.rawValue))")
-            if filter.reset() { send(.ended(last), last) }
+            // Permission may be gone, and then the key tap must not stay on for an Escape that is still down.
+            isEscapeTaken = false
+            if filter.reset() { send(.ended(last), last) } else { switchKeyPort() }
             connect()
             return false
         }
@@ -177,13 +195,16 @@ private final class MouseTap: Thread, @unchecked Sendable {
         return result.isTaken
     }
 
+    private func switchKeyPort() { CGEvent.tapEnable(tap: keyPort!, enable: isDragging || isEscapeTaken) }
+
     private func send(_ event: MouseFilter.Event, _ point: Point) {
         last = point
         switch event {
-        case .began: CGEvent.tapEnable(tap: keyPort!, enable: true)
-        case .ended, .cancelled: CGEvent.tapEnable(tap: keyPort!, enable: false)
+        case .began: isDragging = true
+        case .ended, .cancelled: isDragging = false
         case .moved: break
         }
+        if case .moved = event {} else { switchKeyPort() }
         guard case .moved = event else { return report(event) }
         // The main thread can be slower than the mouse. It then skips points instead of falling behind.
         let isWaiting = shared.withLock { shared in

@@ -89,6 +89,7 @@ struct LayoutTests {
         let before = threeWindows()
         var hasSwapped = layout.swap(1, 3, screens: [left])
         #expect(hasSwapped)
+        #expect(layout.places(screens: [left]) == [1: before[3]!, 2: before[2]!, 3: before[1]!])
         let after = update(screens: [left], windows: [window(1), window(2), window(3)])
         #expect(after == [1: before[3]!, 2: before[2]!, 3: before[1]!])
         for other in [1, 99] as [WindowID] {

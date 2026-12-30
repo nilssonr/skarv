@@ -86,7 +86,7 @@ final class Tiler {
     private var previewed: Rect?
     /// Called with the place that the dragged window will get, or nil when it goes back to its own.
     var onPreview: (Rect?, Color) -> Void = { _, _ in }
-    /// A tiled window that was dropped and is on its way back to its place.
+    /// A tiled window that was dropped and is on its way to its place.
     private var returning: (window: WindowID, until: Double)?
     private static let returnTime = 0.5
     /// For the thread that sees the clicks.
@@ -346,7 +346,9 @@ final class Tiler {
             frame.y += change.y
             tracker.place([mouse.window: frame])
             guard places[mouse.window] != nil, let displays = PrivateMacOS.displaySpaces() else { return }
-            self.mouse!.target = layout.window(at: point, besides: mouse.window, in: places, screens: Self.screens(displays))
+            // A zoomed window covers the others, so nobody can see which one it would swap with.
+            self.mouse!.target = layout.isZoomed(mouse.window)
+                ? nil : layout.window(at: point, besides: mouse.window, in: places, screens: Self.screens(displays))
         case .resize:
             guard let place = places[mouse.window] else {
                 return tracker.place([mouse.window: mouse.frame.moving(mouse.corner, by: change, minimum: mouse.minimum)])
@@ -368,13 +370,19 @@ final class Tiler {
         self.mouse = nil
         SkarvApp.log.debug("fn + drag to \(String(describing: mouse.action), privacy: .public) ended on window \(mouse.window)")
         guard mouse.action == .move, mouse.hasMoved, let place = targets[mouse.window] else { return }
-        if let target = mouse.target, let displays = PrivateMacOS.displaySpaces(),
-            layout.swap(mouse.window, target, screens: Self.screens(displays))
-        {
-            return update()
+        var wrong = [mouse.window: place]
+        if let target = mouse.target, let displays = PrivateMacOS.displaySpaces() {
+            let screens = Self.screens(displays)
+            if layout.swap(mouse.window, target, screens: screens) {
+                // Not with `update`: most of the window can still be on another display, and it would get a place there.
+                let old = targets
+                places = layout.places(screens: screens)
+                targets = layout.frames(for: places, screens: screens)
+                wrong = targets.filter { id, place in id == mouse.window || old[id] != place }
+            }
         }
         returning = (mouse.window, ProcessInfo.processInfo.systemUptime + Self.returnTime)
-        tracker.place([mouse.window: place])
+        tracker.place(wrong)
     }
 
     /// The layout waits while a tiled window follows the pointer, and until it is back in its place. It would

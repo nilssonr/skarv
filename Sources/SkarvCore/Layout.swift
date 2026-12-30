@@ -131,6 +131,16 @@ public struct Layout: Sendable {
         return true
     }
 
+    /// The place of every window that is showing, without looking for new or closed windows.
+    public func places(screens: [Screen]) -> [WindowID: Rect] {
+        var places: [WindowID: Rect] = [:]
+        for screen in screens {
+            guard let place = place(of: screen), let tree = trees[place] else { continue }
+            places.merge(tree.frames(in: screen.area.inset(by: padding), gap: gap, minimums: minimums)) { first, _ in first }
+        }
+        return places
+    }
+
     private func showing(_ window: WindowID, _ screens: [Screen]) -> (Place, area: Rect)? {
         for screen in screens {
             if let place = place(of: screen), trees[place]?.windows.contains(window) == true {
