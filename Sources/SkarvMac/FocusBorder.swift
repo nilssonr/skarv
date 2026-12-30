@@ -58,6 +58,8 @@ final class FocusBorder {
             return
         }
         follow()
+        // Not in `follow`, which runs for every step of a movement.
+        if let window { panel?.order(.above, relativeTo: Int(window)) }
     }
 
     private func changed(_ change: PrivateMacOS.WindowChange, _ window: WindowID) {
@@ -89,7 +91,6 @@ final class FocusBorder {
         let line = frame.insetBy(dx: -style.width, dy: -style.width)
         let place = NSRect(x: line.minX, y: main.frame.maxY - line.maxY, width: line.width, height: line.height)
         if panel.frame != place { panel.setFrame(place, display: true) }
-        panel.order(.above, relativeTo: Int(window))
     }
 
     static func makePanel(_ style: BorderStyle) -> NSPanel {
