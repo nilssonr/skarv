@@ -33,6 +33,8 @@ rm -rf "$new"
 mkdir -p "$new/Contents/MacOS"
 cp "$built" "$new/Contents/MacOS/skarv"
 cp App/Info.plist "$new/Contents/Info.plist"
+mkdir -p "$new/Contents/Library/LaunchAgents"
+cp App/LaunchAgents/$identifier.plist "$new/Contents/Library/LaunchAgents/"
 plutil -insert CFBundleShortVersionString -string "$version" "$new/Contents/Info.plist"
 plutil -insert CFBundleVersion -string "$version" "$new/Contents/Info.plist"
 codesign --force --sign "$SKARV_SIGNING_IDENTITY" "$new"
@@ -63,7 +65,14 @@ mv "$staged" "$app"
 ln -sfn "$app/Contents/MacOS/skarv" "$link"
 print "Installed skarv $version in $app"
 
-if $was_running; then
+if launchctl print "gui/$UID/$identifier" &>/dev/null; then
+    # macOS may refuse to start a new executable at login until the service is registered again.
+    if $was_running; then
+        "$app/Contents/MacOS/skarv" service install
+    else
+        print "Run \`skarv service install\` again, or macOS may not start this version at login"
+    fi
+elif $was_running; then
     open -g "$app"
     print "Restarted skarv"
 fi
