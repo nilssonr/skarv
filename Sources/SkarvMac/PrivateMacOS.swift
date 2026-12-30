@@ -29,7 +29,7 @@ enum PrivateMacOS {
             let spaces = all.compactMap(space)
             result.append(
                 DisplaySpaces(
-                    display: name, current: current, all: Set(spaces.map(\.id)),
+                    display: name, current: current, desktops: spaces.filter(\.isDesktop).map(\.id), all: Set(spaces.map(\.id)),
                     fullScreen: Set(spaces.filter { !$0.isDesktop }.map(\.id))))
         }
         return result
@@ -45,6 +45,22 @@ enum PrivateMacOS {
         let spaces = CGSCopySpacesForWindows(CGSMainConnectionID(), 7, [NSNumber(value: window)] as CFArray)
         return Set(spaces as? [SpaceID] ?? [])
     }
+
+    /// Moves all windows of an app to another desktop, without showing that desktop. Gives false if macOS refused.
+    static func move(_ app: AppID, with window: WindowID, to desktop: SpaceID) -> Bool {
+        let error = CGSProcessAssignToSpace(CGSMainConnectionID(), app, desktop)
+        // Otherwise new windows of the app would open there too.
+        let endError = CGSProcessAssignToSpace(CGSMainConnectionID(), app, 0)
+        if error != .success || endError != .success {
+            SkarvApp.log.error("Moving app \(app) to space \(desktop): errors \(error.rawValue) and \(endError.rawValue)")
+        }
+        // This takes a few milliseconds.
+        for _ in 1...50 {
+            if spaces(of: window) == [desktop] { return true }
+            usleep(2000)
+        }
+        return false
+    }
 }
 
 /// The spaces of one display, or of all displays when they don't have separate spaces.
@@ -57,6 +73,8 @@ struct DisplaySpaces {
 
     var display: String
     var current: Space
+    /// In the order of Mission Control.
+    var desktops: [SpaceID]
     var all: Set<SpaceID>
     /// The ones in `all` that belong to full screen apps.
     var fullScreen: Set<SpaceID>

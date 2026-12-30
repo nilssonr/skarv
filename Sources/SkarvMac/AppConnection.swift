@@ -10,6 +10,9 @@ final class AppConnection: Thread, @unchecked Sendable {
         case lostControl(WindowID)
         /// An answer to `askIfClosed`. Nothing is reported if the window is only minimized or hidden.
         case closed(WindowID)
+        /// An answer to `askForNames`: the windows the app names. It leaves out closed windows, and often those on
+        /// other desktops. Nil if the app doesn't answer.
+        case named(Set<WindowID>?)
         case failed(Set<WindowID>, ControlFailure)
         /// The app chose another frame than the place it was given.
         case refused(WindowID, place: Rect, chosen: Rect)
@@ -24,6 +27,7 @@ final class AppConnection: Thread, @unchecked Sendable {
         var focus: (window: WindowID, asked: ContinuousClock.Instant)?
         var fullScreen: (window: WindowID, asked: ContinuousClock.Instant)?
         var maybeClosed: WindowID?
+        var mustName = false
         var runLoop: CFRunLoop?
         var isStopped = false
     }
@@ -88,6 +92,11 @@ final class AppConnection: Thread, @unchecked Sendable {
         wake()
     }
 
+    func askForNames() {
+        shared.withLock { $0.mustName = true }
+        wake()
+    }
+
     /// Focus moved to another app, so an older request must not take it back later.
     func cancelFocus() {
         shared.withLock { $0.focus = nil }
@@ -135,6 +144,16 @@ final class AppConnection: Thread, @unchecked Sendable {
         handleRequest()
         placeWindows()
         checkIfClosed()
+        nameWindows()
+    }
+
+    private func nameWindows() {
+        let mustName = shared.withLock { shared in
+            defer { shared.mustName = false }
+            return shared.mustName
+        }
+        guard mustName else { return }
+        report(.named((try? readWindows().get()).map { Set($0.keys) }))
     }
 
     private func checkIfClosed() {

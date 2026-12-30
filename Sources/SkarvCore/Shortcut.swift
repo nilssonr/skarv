@@ -104,6 +104,8 @@ public enum Action: Equatable, Sendable {
     case balance
     /// The second time puts the window back.
     case toggle(Toggle)
+    /// Sends the window to another desktop of its display. The first is 1.
+    case move(desktop: Int)
 
     public enum Toggle: String, Sendable {
         /// Out of the layout.
@@ -130,6 +132,11 @@ public enum Action: Equatable, Sendable {
             self = .toggle(toggle)
             return
         }
+        if words.count == 4, words[0...2] == ["move", "to", "desktop"] {
+            guard let number = Int(words[3]), (1...16).contains(number) else { return nil }
+            self = .move(desktop: number)
+            return
+        }
         guard words.count >= 2, let direction = Direction(rawValue: String(words[1])) else { return nil }
         switch (words[0], words.count) {
         case ("focus", 2): self = .focus(direction)
@@ -141,7 +148,7 @@ public enum Action: Equatable, Sendable {
         }
     }
 
-    static let examples = "\"focus west\", \"warp west\", \"resize west 50\" (or south, north, east), \"balance\", \"toggle float\" (or zoom, fullscreen) or { open = \"Terminal\" }"
+    static let examples = "\"focus west\", \"warp west\", \"resize west 50\" (or south, north, east), \"balance\", \"toggle float\" (or zoom, fullscreen), \"move to desktop 2\" or { open = \"Terminal\" }"
 }
 
 /// One line under `[shortcuts]`.
