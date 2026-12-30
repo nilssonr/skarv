@@ -26,14 +26,15 @@ key = "lshift"
 
 # Shortcuts use cmd, alt, ctrl, lctrl, rctrl and shift, and end with a character, f1 to f20, or a key such as
 # return, space or left. lctrl and rctrl are the left and the right ctrl key.
-# macOS can't tell them apart, so a shortcut with only one of them also stops the other from reaching your apps.
+# With the other ctrl key, the same keys go to the app in front.
 #
 # "open" takes the name of an app or its bundle identifier. The identifier also works if the app has another name
 # in your language, or is in a folder of its own. With new = true it starts another copy, even if the
 # app is running.
 #
 # "focus" goes to the nearest window in a direction, and "warp" moves the window there. The directions are west,
-# south, north and east.
+# south, north and east. "navigate" is the same as "focus", but goes through the panes of tmux too. It needs some lines in
+# your tmux config: https://github.com/nilssonr/skarv#tmux-and-nvim
 #
 # "resize" moves an edge of the window by a number of points, and goes on while you hold the keys, if the shortcut
 # has a modifier. "balance" gives all windows on the desktop the same space.
@@ -50,6 +51,10 @@ key = "lshift"
 # "alt+j" = "focus south"
 # "alt+k" = "focus north"
 # "alt+l" = "focus east"
+# "lctrl+h" = "navigate west"
+# "lctrl+j" = "navigate south"
+# "lctrl+k" = "navigate north"
+# "lctrl+l" = "navigate east"
 # "alt+shift+h" = "warp west"
 # "alt+shift+j" = "warp south"
 # "alt+shift+k" = "warp north"

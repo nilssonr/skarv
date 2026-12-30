@@ -60,7 +60,7 @@ public struct CheatSheet: Equatable, Sendable {
 extension Action {
     fileprivate var group: String {
         switch self {
-        case .focus: "Focus"
+        case .focus, .navigate: "Focus"
         case .warp: "Move"
         case .resize: "Resize"
         case .balance, .toggle: "Window"
@@ -72,6 +72,7 @@ extension Action {
     fileprivate func name(appName: (String) -> String) -> String {
         switch self {
         case .focus(let direction): "Focus \(direction.side)"
+        case .navigate(let direction): "Pane or window \(direction.side)"
         case .warp(let direction): "Move \(direction.side)"
         case .resize(let direction, let points): "Resize \(direction.side) by \(Int(points))"
         case .balance: "Same size for all"

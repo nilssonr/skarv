@@ -10,6 +10,7 @@ struct CheatSheetTests {
                 "cmd+alt+return" = { open = "com.apple.Terminal", new = true }
                 "alt+s" = { open = "Safari" }
                 "alt+h" = "focus west"
+                "lctrl+l" = "navigate east"
                 "alt+shift+l" = "warp east"
                 "lctrl+alt+j" = "resize south 50"
                 "ctrl+alt+e" = "balance"
@@ -22,7 +23,7 @@ struct CheatSheetTests {
         let sheet = CheatSheet(config.shortcuts) { $0 == "com.apple.Terminal" ? "Terminal" : $0 }
         #expect(
             sheet.groups.map { "\($0.title): " + $0.rows.map { "\($0.name) \($0.keys)" }.joined(separator: ", ") } == [
-                "Focus: Focus left ⌥H, Focus up ⌥K",
+                "Focus: Focus left ⌥H, Pane or window right left ⌃L, Focus up ⌥K",
                 "Move: Move right ⌥⇧L",
                 "Resize: Resize down by 50 left ⌃⌥J",
                 "Window: Same size for all ⌃⌥E, Float ⌥⇧Space, Zoom ⌥F, Full screen F5",

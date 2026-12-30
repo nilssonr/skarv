@@ -96,6 +96,8 @@ public enum Action: Equatable, Sendable {
     /// Brings an app to the front, or starts it. `new` starts another copy even if it is running.
     case open(app: String, new: Bool)
     case focus(Direction)
+    /// The same as `focus`, but in a terminal with tmux its panes come first.
+    case navigate(Direction)
     /// Moves the window beside its neighbor in this direction.
     case warp(Direction)
     /// Moves an edge of the window this many points.
@@ -140,6 +142,7 @@ public enum Action: Equatable, Sendable {
         guard words.count >= 2, let direction = Direction(rawValue: String(words[1])) else { return nil }
         switch (words[0], words.count) {
         case ("focus", 2): self = .focus(direction)
+        case ("navigate", 2): self = .navigate(direction)
         case ("warp", 2): self = .warp(direction)
         case ("resize", 3):
             guard let points = Int(words[2]), (1...10_000).contains(points) else { return nil }
@@ -148,7 +151,7 @@ public enum Action: Equatable, Sendable {
         }
     }
 
-    static let examples = "\"focus west\", \"warp west\", \"resize west 50\" (or south, north, east), \"balance\", \"toggle float\" (or zoom, fullscreen), \"move to desktop 2\" or { open = \"Terminal\" }"
+    static let examples = "\"focus west\", \"navigate west\", \"warp west\", \"resize west 50\" (or south, north, east), \"balance\", \"toggle float\" (or zoom, fullscreen), \"move to desktop 2\" or { open = \"Terminal\" }"
 }
 
 /// One line under `[shortcuts]`.
