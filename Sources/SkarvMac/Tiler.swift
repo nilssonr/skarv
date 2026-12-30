@@ -232,7 +232,7 @@ final class Tiler {
     // MARK: Actions
 
     /// The front window of the app that has the keyboard.
-    private var focused: WindowID? {
+    var focused: WindowID? {
         guard let app = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
         return tracker.table.controlledOnScreen.first { $0.app == app }?.id
     }

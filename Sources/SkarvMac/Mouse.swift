@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import Foundation
 import SkarvCore
 import Synchronization
@@ -13,11 +13,14 @@ final class MovableWindows: Sendable {
     }
 }
 
-/// Reports fn + drag while skarv has permission.
+/// Reports fn + drag, and the double press that opens the cheat sheet, while skarv has permission.
 @MainActor
 final class Mouse {
     private let movable: MovableWindows
     private let handle: @MainActor (MouseFilter.Event) -> Void
+    /// Nil turns the double press off.
+    var sheetKey: SheetKey? { didSet { tap?.sheetKey = sheetKey } }
+    var onDoublePress: @MainActor () -> Void = {}
     private var tap: MouseTap?
     /// The last point of the drag that is going on.
     private var last: Point?
@@ -33,7 +36,15 @@ final class Mouse {
         guard tap == nil else { return }
         let tap = MouseTap(movable: movable) { [weak self] event in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.received(event) } }
+        } onDoublePress: { [weak self] in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    // While a password field has the keyboard, macOS may hide the keys between the presses.
+                    if !Shortcuts.isSecureInputOn { self?.onDoublePress() }
+                }
+            }
         }
+        tap.sheetKey = sheetKey
         self.tap = tap
         tap.start()
     }
@@ -59,38 +70,50 @@ final class Mouse {
     }
 }
 
-/// Sees every click before the apps do, on its own thread, so that work on the main thread never delays a click.
+/// Sees every click and modifier key before the apps do, on its own thread, so that work on the main thread never delays one.
 private final class MouseTap: Thread, @unchecked Sendable {
     private struct Shared {
         var isStopped = false
         var hasFailed = false
         /// Newer points replace one that wasn't used yet.
         var point: Point?
+        var sheetKey: SheetKey?
     }
 
     private let movable: MovableWindows
     private let report: @Sendable (MouseFilter.Event) -> Void
+    private let onDoublePress: @Sendable () -> Void
     private let shared = Mutex(Shared())
 
     // Used only on this thread.
     private var port: CFMachPort?
-    /// Only on during a drag, and until the Escape that cancelled it comes up, so that skarv sees no other keys.
+    /// Only on during a drag, until the Escape that cancelled it comes up, and from a press of the key for the cheat sheet until
+    /// the next key. skarv sees no other keys.
     private var keyPort: CFMachPort?
     private var isDragging = false
     /// Escape cancelled a drag and is still down. The app must not see it repeat.
     private var isEscapeTaken = false
     private var filter = MouseFilter()
+    private var doublePress = DoublePress()
     private var last = Point(x: 0, y: 0)
 
-    init(movable: MovableWindows, report: @escaping @Sendable (MouseFilter.Event) -> Void) {
+    init(
+        movable: MovableWindows, report: @escaping @Sendable (MouseFilter.Event) -> Void, onDoublePress: @escaping @Sendable () -> Void
+    ) {
         self.movable = movable
         self.report = report
+        self.onDoublePress = onDoublePress
         super.init()
         name = "mouse"
         qualityOfService = .userInteractive
     }
 
     var hasFailed: Bool { shared.withLock { $0.hasFailed } }
+
+    var sheetKey: SheetKey? {
+        get { shared.withLock { $0.sheetKey } }
+        set { shared.withLock { $0.sheetKey = newValue } }
+    }
 
     func stop() { shared.withLock { $0.isStopped = true } }
 
@@ -114,6 +137,7 @@ private final class MouseTap: Thread, @unchecked Sendable {
         if let port { return CGEvent.tapEnable(tap: port, enable: true) }
         let types: [CGEventType] = [
             .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseDragged, .rightMouseUp,
+            .otherMouseDown, .flagsChanged,
         ]
         port = makePort(for: types) { _, type, event, context in
             let tap = Unmanaged<MouseTap>.fromOpaque(context!).takeUnretainedValue()
@@ -134,7 +158,7 @@ private final class MouseTap: Thread, @unchecked Sendable {
             defer { shared.hasFailed = failed }
             return shared.hasFailed
         }
-        if failed, !hadFailed { SkarvApp.log.error("macOS doesn't let skarv see mouse clicks, so fn + drag doesn't work") }
+        if failed, !hadFailed { SkarvApp.log.error("macOS doesn't let skarv see mouse clicks, so fn + drag and the cheat sheet don't work") }
     }
 
     private func makePort(for types: [CGEventType], callback: @escaping CGEventTapCallBack) -> CFMachPort? {
@@ -150,8 +174,10 @@ private final class MouseTap: Thread, @unchecked Sendable {
     private func takesKey(_ event: CGEvent, _ type: CGEventType) -> Bool {
         guard type == .keyDown || type == .keyUp else {
             isEscapeTaken = false
+            doublePress.cancel()
             return false
         }
+        if type == .keyDown { cancelDoublePress() }
         guard event.getIntegerValueField(.keyboardEventKeycode) == 53 else { return false }
         if type == .keyDown, filter.cancel() {
             isEscapeTaken = true
@@ -167,6 +193,12 @@ private final class MouseTap: Thread, @unchecked Sendable {
     }
 
     private func takes(_ event: CGEvent, _ type: CGEventType) -> Bool {
+        if type == .flagsChanged {
+            modifiersChanged(event.flags)
+            return false
+        }
+        cancelDoublePress()
+        if type == .otherMouseDown { return false }
         let point = Point(x: event.location.x, y: event.location.y)
         let result: (isTaken: Bool, event: MouseFilter.Event?)
         switch type {
@@ -195,7 +227,26 @@ private final class MouseTap: Thread, @unchecked Sendable {
         return result.isTaken
     }
 
-    private func switchKeyPort() { CGEvent.tapEnable(tap: keyPort!, enable: isDragging || isEscapeTaken) }
+    private func modifiersChanged(_ flags: CGEventFlags) {
+        guard let key = sheetKey else { return cancelDoublePress() }
+        let wasWaiting = doublePress.isWaiting
+        // The click of a drag that is going on came before the first press.
+        let others = flags.contains(.maskSecondaryFn) || NSEvent.pressedMouseButtons != 0
+        let isDouble = doublePress.changed(
+            key, held: SheetKey.held(in: flags.rawValue), others: others, at: ProcessInfo.processInfo.systemUptime)
+        if doublePress.isWaiting != wasWaiting { switchKeyPort() }
+        if isDouble { onDoublePress() }
+    }
+
+    private func cancelDoublePress() {
+        guard doublePress.isWaiting else { return }
+        doublePress.cancel()
+        switchKeyPort()
+    }
+
+    private func switchKeyPort() {
+        CGEvent.tapEnable(tap: keyPort!, enable: isDragging || isEscapeTaken || doublePress.isWaiting)
+    }
 
     private func send(_ event: MouseFilter.Event, _ point: Point) {
         last = point
@@ -212,5 +263,26 @@ private final class MouseTap: Thread, @unchecked Sendable {
             return shared.point != nil
         }
         if !isWaiting { report(event) }
+    }
+}
+
+extension SheetKey {
+    /// The low bits tell which modifier keys are down. Apple doesn't document them, but they are in IOKit's IOLLEvent.h, such as
+    /// NX_DEVICELSHIFTKEYMASK.
+    private var bit: UInt64 {
+        switch self {
+        case .lctrl: 0x1
+        case .lshift: 0x2
+        case .rshift: 0x4
+        case .lcmd: 0x8
+        case .rcmd: 0x10
+        case .lalt: 0x20
+        case .ralt: 0x40
+        case .rctrl: 0x2000
+        }
+    }
+
+    fileprivate static func held(in flags: UInt64) -> Set<SheetKey> {
+        Set(allCases.filter { flags & $0.bit != 0 })
     }
 }

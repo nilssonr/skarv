@@ -19,6 +19,15 @@ struct ConfigTests {
         #expect(config.floating.apps == ["com.apple.systempreferences", "Calculator", "com.example.player"])
     }
 
+    @Test func readsTheKeyForTheCheatSheet() throws {
+        #expect(try Config(toml: "").sheetKey == .lshift)
+        #expect(try Config(toml: "[cheatsheet]\nkey = \"rctrl\"").sheetKey == .rctrl)
+        #expect(try Config(toml: "[cheatsheet]\nkey = \"none\"").sheetKey == nil)
+        #expect(throws: ConfigError(line: 2, "\"key\" must be lshift, rshift, lctrl, rctrl, lalt, ralt, lcmd, rcmd or none")) {
+            try Config(toml: "[cheatsheet]\nkey = \"shift\"")
+        }
+    }
+
     @Test func readsShortcuts() throws {
         let config = try Config(
             toml: """
@@ -39,7 +48,7 @@ struct ConfigTests {
     }
 
     @Test(arguments: [
-        ("[layuot]", 1, "unknown setting \"layuot\" in the file. Expected layout, border, drop, shortcuts, float or minimum"),
+        ("[layuot]", 1, "unknown setting \"layuot\" in the file. Expected layout, border, drop, cheatsheet, shortcuts, float or minimum"),
         ("[layout]\ngaps = 4", 2, "unknown setting \"gaps\" in [layout]. Expected gap or padding"),
         ("[layout]\ngap = \"4\"", 2, "\"gap\" must be a number from 0 to 200"),
         ("[layout]\n\ngap = -1", 3, "\"gap\" must be a number from 0 to 200"),
