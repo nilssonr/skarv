@@ -55,6 +55,8 @@ public struct MouseFilter: Sendable {
             taken.insert(button)
             return (true, nil)
         }
+        // If it went down before, its release went elsewhere too. The app now sees this press, so it must see the release.
+        taken.remove(button)
         guard let action, let window = window() else { return (false, nil) }
         active = button
         last = point

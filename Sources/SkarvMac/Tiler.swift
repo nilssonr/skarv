@@ -303,10 +303,15 @@ final class Tiler {
         guard state == .arranging, !drag.isActive, let listed = tracker.table.listed[window], listed.isOnScreen,
             let traits = tracker.table.controlled[window]
         else { return }
-        if action == .resize, !traits.isResizable || layout.isZoomed(window) { return }
+        if action == .resize {
+            guard traits.isResizable, !layout.isZoomed(window) else { return }
+            // Every drag asks the app again how small the window can be.
+            lastResize = -.infinity
+        }
         SkarvApp.log.debug("fn + drag to \(String(describing: action), privacy: .public) started on window \(window), \(self.places[window] == nil ? "without" : "with", privacy: .public) a place")
         let smallest = Size(width: 100, height: 100)
-        let known = smallest.union(minimums(of: [listed])[window] ?? smallest)
+        // Without what the app refused before, because that can have changed, for example when a sidebar was hidden.
+        let known = smallest.union(config.minimums.minimum(name: listed.appName, bundle: bundle(of: listed)) ?? smallest)
         // The window may be smaller than that already. It must not grow when the drag starts.
         let minimum = Size(width: min(known.width, listed.frame.width), height: min(known.height, listed.frame.height))
         mouse = MouseDrag(
@@ -355,8 +360,9 @@ final class Tiler {
         let listed = tracker.table.listed
         if let mouse {
             if listed[mouse.window]?.isOnScreen != true {
-                // It was closed.
+                // It was closed, or its desktop no longer shows. Without a target it is put back when it shows again.
                 self.mouse = nil
+                if mouse.action == .move { targets[mouse.window] = nil }
             } else if mouse.action == .move, places[mouse.window] != nil {
                 return true
             }

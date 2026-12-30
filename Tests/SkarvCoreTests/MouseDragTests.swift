@@ -70,6 +70,16 @@ struct MouseFilterTests {
         expect(filter.released(.left, at: b), false, nil)
     }
 
+    @Test func aLostReleaseOfTheOtherButtonDoesNotAffectItsNextClick() {
+        var filter = MouseFilter()
+        _ = filter.pressed(.left, at: a, action: .move) { 7 }
+        _ = filter.pressed(.right, at: a, action: nil) { 7 }
+        _ = filter.released(.left, at: b)
+        expect(filter.pressed(.right, at: a, action: nil) { 7 }, false, nil)
+        expect(filter.dragged(.right, to: b), false, nil)
+        expect(filter.released(.right, at: b), false, nil)
+    }
+
     @Test func aResetTellsIfADragWasGoingOn() {
         var filter = MouseFilter()
         var wasDragging = filter.reset()
