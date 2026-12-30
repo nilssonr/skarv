@@ -5,16 +5,18 @@ import SkarvCore
 @MainActor
 final class FocusBorder {
     private let focused: () -> WindowID?
+    private let refresh: () -> Void
     private var style: BorderStyle
     private var panel: NSPanel?
     private var window: WindowID?
     private var watched: Set<WindowID> = []
     private var isWaiting = false
 
-    /// `focused` gives nil when no border should show.
-    init(_ style: BorderStyle, focused: @escaping () -> WindowID?) {
+    /// `focused` gives nil when no border should show. `refresh` reads the window list again and then calls `watch`.
+    init(_ style: BorderStyle, focused: @escaping () -> WindowID?, refresh: @escaping () -> Void) {
         self.style = style
         self.focused = focused
+        self.refresh = refresh
     }
 
     func start() {
@@ -29,7 +31,7 @@ final class FocusBorder {
         if failed { SkarvApp.log.error("macOS doesn't tell when windows move, so the focus border follows them late") }
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.update() } }
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.orderChanged() } }
     }
 
     func use(_ new: BorderStyle) {
@@ -62,14 +64,18 @@ final class FocusBorder {
         switch change {
         case .frame:
             if window == self.window { follow() }
-        case .order:
-            // One click can change the order of many windows.
-            guard !isWaiting else { return }
-            isWaiting = true
-            DispatchQueue.main.async {
-                self.isWaiting = false
-                self.update()
-            }
+        case .order: orderChanged()
+        }
+    }
+
+    /// The window list still has the old order, so it must be read again to find the window that has the keyboard now.
+    private func orderChanged() {
+        // One click can change the order of many windows.
+        guard style.width > 0, !isWaiting else { return }
+        isWaiting = true
+        DispatchQueue.main.async {
+            self.isWaiting = false
+            self.refresh()
         }
     }
 
@@ -93,6 +99,8 @@ final class FocusBorder {
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.hidesOnDeactivate = false
+        // "Hide Others" in another app must not hide the border.
+        panel.canHide = false
         panel.animationBehavior = .none
         // Mission Control hides transient windows.
         panel.collectionBehavior = [.moveToActiveSpace, .transient, .ignoresCycle]

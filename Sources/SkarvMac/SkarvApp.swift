@@ -20,7 +20,8 @@ public enum SkarvApp {
         let config = ConfigWatcher(.standard)
         let drag = WindowDrag(file: folder.appending(path: "drag.json"))
         let tiler = Tiler(tracker: tracker, config: config.loaded.config, drag: drag)
-        let border = FocusBorder(config.loaded.config.border) { tiler.focusedOnDesktop }
+        let border = FocusBorder(
+            config.loaded.config.border, focused: { tiler.focusedOnDesktop }, refresh: { tracker.compareNow() })
         tracker.onUpdate = {
             tiler.update()
             border.watch(Set(tracker.table.listed.values.filter(\.isOnScreen).map(\.id)))

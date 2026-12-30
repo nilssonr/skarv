@@ -30,6 +30,8 @@ final class DropPreview {
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.hidesOnDeactivate = false
+        // "Hide Others" in another app would hide it for good.
+        panel.canHide = false
         panel.animationBehavior = .none
         panel.collectionBehavior = [.canJoinAllSpaces, .ignoresCycle, .stationary]
         let view = NSView()
