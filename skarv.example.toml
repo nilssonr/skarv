@@ -7,6 +7,11 @@
 gap = 4
 padding = 4
 
+# Hold fn and drag to move a window. Drop a tiled window on another one to swap them. Escape cancels the drag.
+# fn with the right button, or fn + shift, resizes. The color marks the window that you will swap with.
+[drop]
+color = "#0a84ff"
+
 # Shortcuts use cmd, alt, ctrl, lctrl, rctrl and shift, and end with a character, f1 to f20, or a key such as
 # return, space or left. lctrl and rctrl are the left and the right ctrl key.
 # macOS can't tell them apart, so a shortcut with only one of them also stops the other from reaching your apps.

@@ -6,17 +6,23 @@ public struct Config: Equatable, Sendable {
     public var padding = 4.0
     public var floating = FloatingApps()
     public var minimums = SizeRules()
+    /// Marks the window that a dragged one will swap places with.
+    public var dropColor = Color("#0a84ff")!
     public var shortcuts: [Binding] = []
 
     public init() {}
 
     public init(toml text: String) throws(ConfigError) {
         let root = try TOML.parse(text)
-        try root.allowOnly(["layout", "shortcuts", "float", "minimum"], in: "the file")
+        try root.allowOnly(["layout", "drop", "shortcuts", "float", "minimum"], in: "the file")
         if let layout = try root.table("layout") {
             try layout.allowOnly(["gap", "padding"], in: "[layout]")
             gap = try layout.points("gap") ?? gap
             padding = try layout.points("padding") ?? padding
+        }
+        if let drop = try root.table("drop") {
+            try drop.allowOnly(["color"], in: "[drop]")
+            dropColor = try drop.color("color") ?? dropColor
         }
         for rule in try root.tables("float") {
             try rule.allowOnly(["app"], in: "[[float]]")
@@ -90,6 +96,14 @@ extension TOML.Table {
             throw ConfigError(line: entry.line, "\"\(key)\" must be text in quotes")
         }
         return string
+    }
+
+    fileprivate func color(_ key: String) throws(ConfigError) -> Color? {
+        guard let entry = self[key] else { return nil }
+        guard case .string(let text) = entry.value, let color = Color(text) else {
+            throw ConfigError(line: entry.line, "\"\(key)\" must be a color such as \"#0a84ff\"")
+        }
+        return color
     }
 
     fileprivate func boolean(_ key: String) throws(ConfigError) -> Bool? {

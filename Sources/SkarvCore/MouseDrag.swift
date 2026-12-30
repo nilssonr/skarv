@@ -29,6 +29,7 @@ public struct MouseFilter: Sendable {
         case began(WindowID, MouseAction, Point)
         case moved(Point)
         case ended(Point)
+        case cancelled
     }
 
     /// The button that moves or resizes a window now.
@@ -76,6 +77,13 @@ public struct MouseFilter: Sendable {
         guard active == button else { return (isTaken, nil) }
         active = nil
         return (isTaken, .ended(point))
+    }
+
+    /// Escape ends the drag, but the app must still not see the button come up. Gives false if there is no drag, and the
+    /// key is for the app.
+    public mutating func cancel() -> Bool {
+        defer { active = nil }
+        return active != nil
     }
 
     /// macOS no longer sends events. Gives true if a drag was going on.

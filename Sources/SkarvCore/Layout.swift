@@ -118,6 +118,29 @@ public struct Layout: Sendable {
         }
     }
 
+    /// The other window that has its place at a point, on the same desktop and screen.
+    public func window(at point: Point, besides window: WindowID, in places: [WindowID: Rect], screens: [Screen]) -> WindowID? {
+        guard let (place, _) = showing(window, screens) else { return nil }
+        return trees[place]!.windows.first { $0 != window && places[$0]?.distance(to: (point.x, point.y)) == 0 }
+    }
+
+    /// Two windows on the same desktop and screen swap places. Gives false if they aren't there.
+    public mutating func swap(_ first: WindowID, _ second: WindowID, screens: [Screen]) -> Bool {
+        guard first != second, let (place, _) = showing(first, screens), trees[place]!.windows.contains(second) else { return false }
+        trees[place]!.swap(first, second)
+        return true
+    }
+
+    /// The place of every window that is showing, without looking for new or closed windows.
+    public func places(screens: [Screen]) -> [WindowID: Rect] {
+        var places: [WindowID: Rect] = [:]
+        for screen in screens {
+            guard let place = place(of: screen), let tree = trees[place] else { continue }
+            places.merge(tree.frames(in: screen.area.inset(by: padding), gap: gap, minimums: minimums)) { first, _ in first }
+        }
+        return places
+    }
+
     private func showing(_ window: WindowID, _ screens: [Screen]) -> (Place, area: Rect)? {
         for screen in screens {
             if let place = place(of: screen), trees[place]?.windows.contains(window) == true {

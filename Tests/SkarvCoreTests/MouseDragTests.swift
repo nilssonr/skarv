@@ -80,6 +80,18 @@ struct MouseFilterTests {
         expect(filter.released(.right, at: b), false, nil)
     }
 
+    @Test func escapeEndsTheDragButTheAppStillSeesNothing() {
+        var filter = MouseFilter()
+        var isCancelled = filter.cancel()
+        #expect(!isCancelled)
+        _ = filter.pressed(.left, at: a, action: .move) { 7 }
+        isCancelled = filter.cancel()
+        #expect(isCancelled)
+        expect(filter.dragged(.left, to: b), true, nil)
+        expect(filter.released(.left, at: b), true, nil)
+        expect(filter.pressed(.left, at: a, action: nil) { 7 }, false, nil)
+    }
+
     @Test func aResetTellsIfADragWasGoingOn() {
         var filter = MouseFilter()
         var wasDragging = filter.reset()
