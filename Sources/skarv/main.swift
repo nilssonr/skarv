@@ -22,7 +22,7 @@ do {
         _ = try Command(words: words)
         let reply = try CommandSocket.send(words)
         guard reply.succeeded else { fail(reply.text) }
-        print(reply.text)
+        if !reply.text.isEmpty { print(reply.text) }
     }
 } catch let error as Command.Unknown {
     fail(error.description)

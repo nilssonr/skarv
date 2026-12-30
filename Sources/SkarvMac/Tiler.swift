@@ -38,7 +38,7 @@ final class Tiler {
     }
 
     func update() {
-        checkForOthers()
+        if ProcessInfo.processInfo.systemUptime - lastCheck >= 2 { checkForOthers() }
         guard state == .arranging else { return }
         guard let displays = PrivateMacOS.displaySpaces() else {
             SkarvApp.log.error("macOS didn't tell which desktops are showing")
@@ -158,6 +158,7 @@ final class Tiler {
     private func neighbor(_ direction: Direction) -> (window: WindowID, target: WindowID)? {
         tracker.compareNow()
         guard state == .arranging, let window = focused else { return nil }
+        SkarvApp.log.debug("From window \(window), \(self.places[window] == nil ? "without" : "with", privacy: .public) a place")
         let recent = tracker.table.controlledOnScreen.map(\.id)
         // Just after a switch these are still the places on the desktop before. Focus there would switch back.
         let places = places.filter { tracker.table.listed[$0.key]?.isOnScreen == true }
@@ -190,10 +191,9 @@ final class Tiler {
         return now - lastSwitch >= Self.settleTime
     }
 
-    private func checkForOthers() {
-        let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastCheck >= 2 else { return }
-        lastCheck = now
+    /// Looks for other window managers now. `update` only does it every two seconds.
+    func checkForOthers() {
+        lastCheck = ProcessInfo.processInfo.systemUptime
         let new = OtherWindowManager.running().map(State.paused) ?? .arranging
         guard new != state else { return }
         state = new

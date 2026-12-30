@@ -1,19 +1,27 @@
 /// Something the user can ask the running app to do.
-public enum Command: String, CaseIterable, Sendable {
+public enum Command: Equatable, Sendable {
     case status
+    /// The same actions as in shortcuts.
+    case perform(Action)
 
     public struct Unknown: Error, Equatable, CustomStringConvertible {
         public let words: [String]
 
         public var description: String {
-            let valid = (Command.allCases.map(\.rawValue) + ["config check"]).joined(separator: ", ")
-            return "unknown command \"\(words.joined(separator: " "))\". Valid commands: \(valid)"
+            "unknown command \"\(words.joined(separator: " "))\". Valid commands: status, config check, "
+                + "and focus or warp with west, south, north or east"
         }
     }
 
     public init(words: [String]) throws(Unknown) {
-        guard let command = Command(rawValue: words.joined(separator: " ")) else { throw Unknown(words: words) }
-        self = command
+        let text = words.joined(separator: " ")
+        if text == "status" {
+            self = .status
+        } else if let action = Action(words: text) {
+            self = .perform(action)
+        } else {
+            throw Unknown(words: words)
+        }
     }
 }
 
