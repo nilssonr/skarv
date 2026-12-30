@@ -13,6 +13,7 @@ final class Shortcuts {
     /// Never used twice, because a press can still be on its way when the shortcuts change.
     private var lastID: UInt32 = 0
     private var registered: [UInt32: (reference: EventHotKeyRef, bindings: [Binding])] = [:]
+    private var escape: (id: UInt32, reference: EventHotKeyRef, action: () -> Void)?
 
     /// While a password field has the keyboard, macOS may hold back shortcuts.
     static var isSecureInputOn: Bool { IsSecureEventInputEnabled() }
@@ -37,6 +38,22 @@ final class Shortcuts {
         guard new != bindings else { return }
         bindings = new
         register()
+    }
+
+    /// Takes Escape away from the apps until this is called with nil.
+    func onEscape(_ action: (() -> Void)?) {
+        if let escape { UnregisterEventHotKey(escape.reference) }
+        escape = nil
+        guard let action else { return }
+        lastID += 1
+        var reference: EventHotKeyRef?
+        let error = RegisterEventHotKey(
+            UInt32(kVK_Escape), 0, EventHotKeyID(signature: Self.signature, id: lastID), GetEventDispatcherTarget(), 0, &reference)
+        guard error == noErr, let reference else {
+            SkarvApp.log.error("macOS refused Escape for the cheat sheet (error \(error))")
+            return
+        }
+        escape = (lastID, reference, action)
     }
 
     @objc private func register() {
@@ -100,6 +117,7 @@ final class Shortcuts {
 
     private func pressed(_ id: UInt32, _ eventModifiers: UInt32) {
         stopRepeating()
+        if let escape, escape.id == id { return escape.action() }
         guard let bindings = registered[id]?.bindings else { return }
         let flags = CGEventSource.flagsState(.combinedSessionState).rawValue
         SkarvApp.log.debug("Keys down: \(String(flags, radix: 16), privacy: .public), event: \(String(eventModifiers, radix: 16), privacy: .public)")

@@ -18,6 +18,13 @@ enum AppLauncher {
         return NSWorkspace.shared.runningApplications.first { $0.localizedName == app }?.bundleURL
     }
 
+    /// The name that Finder shows, also for a bundle identifier.
+    static func name(of app: String) -> String {
+        guard let url = find(app) else { return app }
+        let name = FileManager.default.displayName(atPath: url.path)
+        return name.hasSuffix(".app") ? String(name.dropLast(4)) : name
+    }
+
     static func open(_ app: String, new: Bool) {
         guard let url = find(app) else {
             SkarvApp.log.error("The app \"\(app, privacy: .public)\" wasn't found")

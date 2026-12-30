@@ -47,7 +47,7 @@ final class PermissionWindow {
     private static let reason = """
         macOS warns that skarv will be able to read and control everything. It has no smaller permission that \
         covers the windows of all apps. skarv uses it only to find, focus, move and resize windows, and to notice \
-        when you hold fn and drag one.
+        when you hold fn and drag one or press left shift twice.
 
         Until you allow it, skarv doesn't move any windows.
         """

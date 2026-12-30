@@ -9,13 +9,15 @@ public struct Config: Equatable, Sendable {
     /// Marks the window that a dragged one will swap places with.
     public var dropColor = Color("#0a84ff")!
     public var border = BorderStyle()
+    /// Pressed twice, it shows the cheat sheet. Nil turns that off.
+    public var sheetKey: SheetKey? = .lshift
     public var shortcuts: [Binding] = []
 
     public init() {}
 
     public init(toml text: String) throws(ConfigError) {
         let root = try TOML.parse(text)
-        try root.allowOnly(["layout", "border", "drop", "shortcuts", "float", "minimum"], in: "the file")
+        try root.allowOnly(["layout", "border", "drop", "cheatsheet", "shortcuts", "float", "minimum"], in: "the file")
         if let layout = try root.table("layout") {
             try layout.allowOnly(["gap", "padding"], in: "[layout]")
             gap = try layout.points("gap") ?? gap
@@ -30,6 +32,16 @@ public struct Config: Equatable, Sendable {
         if let drop = try root.table("drop") {
             try drop.allowOnly(["color"], in: "[drop]")
             dropColor = try drop.color("color") ?? dropColor
+        }
+        if let table = try root.table("cheatsheet") {
+            try table.allowOnly(["key"], in: "[cheatsheet]")
+            if let name = try table.string("key") {
+                sheetKey = SheetKey(rawValue: name)
+                guard sheetKey != nil || name == "none" else {
+                    let names = SheetKey.allCases.map(\.rawValue).joined(separator: ", ")
+                    throw ConfigError(line: table["key"]!.line, "\"key\" must be \(names) or none")
+                }
+            }
         }
         for rule in try root.tables("float") {
             try rule.allowOnly(["app"], in: "[[float]]")

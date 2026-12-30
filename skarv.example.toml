@@ -19,6 +19,11 @@ radius = 16
 [drop]
 color = "#0a84ff"
 
+# Press this key twice to see all your shortcuts. The same again, or Escape, closes them. It can be lshift, rshift, lctrl, rctrl,
+# lalt, ralt, lcmd or rcmd. "none" turns it off. JetBrains editors also use shift, for Search Everywhere.
+[cheatsheet]
+key = "lshift"
+
 # Shortcuts use cmd, alt, ctrl, lctrl, rctrl and shift, and end with a character, f1 to f20, or a key such as
 # return, space or left. lctrl and rctrl are the left and the right ctrl key.
 # macOS can't tell them apart, so a shortcut with only one of them also stops the other from reaching your apps.

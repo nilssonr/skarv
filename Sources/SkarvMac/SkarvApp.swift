@@ -51,15 +51,30 @@ public enum SkarvApp {
             }
         })
         shortcuts.start()
+        let sheet = CheatSheetPanel()
+        let closeSheet = {
+            shortcuts.onEscape(nil)
+            sheet.close()
+        }
+        let showSheet = {
+            guard let screen = screen(of: tiler.focused) else { return }
+            let config = config.loaded.config
+            sheet.show(CheatSheet(config.shortcuts, appName: AppLauncher.name), key: config.sheetKey, on: screen)
+            shortcuts.onEscape(closeSheet)
+        }
+        let sheetKey = DoublePressMonitor(config.loaded.config.sheetKey) { if sheet.isOpen { closeSheet() } else { showSheet() } }
         config.onChange = {
             tiler.use($0.config)
             border.use($0.config.border)
             shortcuts.use($0.config.shortcuts)
+            sheetKey.use($0.config.sheetKey)
+            if sheet.isOpen { showSheet() }
         }
         config.start()
         let watcher = PermissionWatcher { permission in
             log.notice("Permission: \(String(describing: permission), privacy: .public)")
             permissionWindow.update(for: permission)
+            sheetKey.allow(permission == .full)
             if permission == .full {
                 tracker.start()
                 mouse.start()
@@ -67,6 +82,7 @@ public enum SkarvApp {
                 mouse.stop()
                 tracker.stop()
                 border.update()
+                closeSheet()
             }
         }
         if watcher.permission == .none { Permission.request() }
@@ -108,6 +124,18 @@ public enum SkarvApp {
         }
 
         withExtendedLifetime((lock, config, watcher, delegate, signals)) { app.run() }
+    }
+
+    /// The display that has most of the window, or else the one with the menu bar.
+    private static func screen(of window: WindowID?) -> NSScreen? {
+        guard let main = NSScreen.screens.first else { return nil }
+        guard let window, var frame = PrivateMacOS.frame(of: window) else { return main }
+        frame.origin.y = main.frame.maxY - frame.maxY
+        func shared(_ screen: NSScreen) -> Double {
+            let part = screen.frame.intersection(frame)
+            return part.width * part.height
+        }
+        return NSScreen.screens.max { shared($0) < shared($1) }
     }
 
     private static func status(

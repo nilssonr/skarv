@@ -158,4 +158,11 @@ public struct Binding: Equatable, Sendable {
     public var line: Int
     public var shortcut: Shortcut
     public var action: Action
+
+    public init(text: String, line: Int, shortcut: Shortcut, action: Action) {
+        self.text = text
+        self.line = line
+        self.shortcut = shortcut
+        self.action = action
+    }
 }
