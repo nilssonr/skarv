@@ -14,11 +14,12 @@ struct StatusTests {
         windows.gainedControl(of: [8: WindowTraits(isStandard: true, isResizable: true)])
         windows.failed([7], .timedOut)
         #expect(
-            Status(permission: .full, config: .success(Config()), windows: windows, macOS: "27.3").text == """
+            Status(permission: .full, config: .success(Config()), problems: ["A shortcut"], windows: windows, macOS: "27.3").text == """
                 skarv \(skarvVersion) is running
                 macOS: 27.3
                 Permission: full access
-                Config: in use
+                Config: in use, with 0 shortcuts
+                Problem: A shortcut
                 Arranging windows: yes
                 Windows on screen: 2
                 Not under control: 1

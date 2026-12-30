@@ -5,6 +5,7 @@ import SkarvCore
 struct Status {
     var permission: Permission
     var config: Result<Config, ConfigFile.Failure>
+    var problems: [String] = []
     var windows = WindowTable()
     var tiling = Tiler.State.arranging
     var macOS = ProcessInfo.processInfo.operatingSystemVersionString
@@ -16,6 +17,7 @@ struct Status {
             "Permission: \(permissionText)",
             "Config: \(configText)",
         ]
+        lines += problems.map { "Problem: \($0)" }
         guard permission == .full else { return lines.joined(separator: "\n") }
 
         switch tiling {
@@ -36,7 +38,7 @@ struct Status {
 
     private var configText: String {
         switch config {
-        case .success: "in use"
+        case .success(let config): "in use, with \(config.shortcuts.count) shortcuts"
         case .failure(let failure): "using the default settings, because \(failure)"
         }
     }

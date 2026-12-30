@@ -5,12 +5,13 @@ public struct Config: Equatable, Sendable {
     /// Points at the edges of the screen.
     public var padding = 4.0
     public var floating = FloatingApps()
+    public var shortcuts: [Binding] = []
 
     public init() {}
 
     public init(toml text: String) throws(ConfigError) {
         let root = try TOML.parse(text)
-        try root.allowOnly(["layout", "float"], in: "the file")
+        try root.allowOnly(["layout", "shortcuts", "float"], in: "the file")
         if let layout = try root.table("layout") {
             try layout.allowOnly(["gap", "padding"], in: "[layout]")
             gap = try layout.points("gap") ?? gap
@@ -23,15 +24,35 @@ public struct Config: Equatable, Sendable {
             }
             floating.apps.insert(app)
         }
+        if let table = try root.table("shortcuts") { shortcuts = try table.bindings() }
     }
 }
 
 extension TOML.Table {
+    fileprivate func bindings() throws(ConfigError) -> [Binding] {
+        var bindings: [Binding] = []
+        for text in keys {
+            let entry = self[text]!
+            let shortcut: Shortcut
+            do {
+                shortcut = try Shortcut(text)
+            } catch {
+                throw ConfigError(line: entry.line, "\"\(text)\" isn't a shortcut: \(error.message)")
+            }
+            if let earlier = bindings.first(where: { $0.shortcut.conflicts(with: shortcut) }) {
+                throw ConfigError(line: entry.line, "\"\(text)\" is the same shortcut as \"\(earlier.text)\" on line \(earlier.line)")
+            }
+            bindings.append(Binding(text: text, line: entry.line, shortcut: shortcut, action: try entry.action(for: text)))
+        }
+        return bindings
+    }
+
     /// Names every setting that exists, so that a typing mistake is easy to correct.
     fileprivate func allowOnly(_ allowed: [String], in place: String) throws(ConfigError) {
+        let list = (allowed.count > 1 ? [allowed.dropLast().joined(separator: ", ")] : []) + allowed.suffix(1)
         for key in keys where !allowed.contains(key) {
             throw ConfigError(
-                line: self[key]!.line, "unknown setting \"\(key)\" in \(place). Expected \(allowed.joined(separator: " or "))")
+                line: self[key]!.line, "unknown setting \"\(key)\" in \(place). Expected \(list.joined(separator: " or "))")
         }
     }
 
@@ -59,6 +80,14 @@ extension TOML.Table {
         return string
     }
 
+    fileprivate func boolean(_ key: String) throws(ConfigError) -> Bool? {
+        guard let entry = self[key] else { return nil }
+        guard case .boolean(let boolean) = entry.value else {
+            throw ConfigError(line: entry.line, "\"\(key)\" must be true or false")
+        }
+        return boolean
+    }
+
     fileprivate func points(_ key: String) throws(ConfigError) -> Double? {
         guard let entry = self[key] else { return nil }
         let points: Double? =
@@ -71,5 +100,18 @@ extension TOML.Table {
             throw ConfigError(line: entry.line, "\"\(key)\" must be a number from 0 to 200")
         }
         return points
+    }
+}
+
+extension TOML.Entry {
+    fileprivate func action(for shortcut: String) throws(ConfigError) -> Action {
+        guard case .table(let table) = value else {
+            throw ConfigError(line: line, "\"\(shortcut)\" needs an action, such as { open = \"Terminal\" }")
+        }
+        try table.allowOnly(["open", "new"], in: "\"\(shortcut)\"")
+        guard let app = try table.string("open") else {
+            throw ConfigError(line: line, "\"\(shortcut)\" needs \"open\", with a name or bundle identifier")
+        }
+        return .open(app: app, new: try table.boolean("new") ?? false)
     }
 }

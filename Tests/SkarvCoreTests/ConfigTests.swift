@@ -19,18 +19,42 @@ struct ConfigTests {
         #expect(config.floating.apps == ["com.apple.systempreferences", "Calculator", "com.example.player"])
     }
 
+    @Test func readsShortcuts() throws {
+        let config = try Config(
+            toml: """
+                [shortcuts]
+                "cmd+alt+return" = { open = "Ghostty", new = true }
+                "lctrl+alt+t" = { open = "com.apple.Terminal" }
+                """)
+        #expect(config.shortcuts.map(\.action) == [.open(app: "Ghostty", new: true), .open(app: "com.apple.Terminal", new: false)])
+        #expect(config.shortcuts.map(\.line) == [2, 3])
+        #expect(config.shortcuts[1].shortcut.controlSide == .left)
+    }
+
     @Test func settingsThatAreLeftOutKeepTheirDefault() throws {
         #expect(try Config(toml: "") == Config())
         #expect(try Config(toml: "[layout]\ngap = 0").padding == 4)
     }
 
     @Test(arguments: [
-        ("[layuot]", 1, "unknown setting \"layuot\" in the file. Expected layout or float"),
+        ("[layuot]", 1, "unknown setting \"layuot\" in the file. Expected layout, shortcuts or float"),
         ("[layout]\ngaps = 4", 2, "unknown setting \"gaps\" in [layout]. Expected gap or padding"),
         ("[layout]\ngap = \"4\"", 2, "\"gap\" must be a number from 0 to 200"),
         ("[layout]\n\ngap = -1", 3, "\"gap\" must be a number from 0 to 200"),
         ("layout = 4", 1, "\"layout\" must be a table, written as [layout]"),
         ("[float]\napp = \"X\"", 1, "\"float\" must be written as [[float]], once for every rule"),
+        ("[shortcuts]\nalt = { open = \"X\" }", 2, "\"alt\" isn't a shortcut: it must end with a key, such as alt+h"),
+        (
+            "[shortcuts]\n\"lctrl+alt+h\" = { open = \"X\" }\n\"alt+ctrl+h\" = { open = \"Y\" }", 3,
+            "\"alt+ctrl+h\" is the same shortcut as \"lctrl+alt+h\" on line 2"
+        ),
+        ("[shortcuts]\n\"alt+h\" = \"fly\"", 2, "\"alt+h\" needs an action, such as { open = \"Terminal\" }"),
+        ("[shortcuts]\n\"alt+h\" = { new = true }", 2, "\"alt+h\" needs \"open\", with a name or bundle identifier"),
+        ("[shortcuts]\n\"alt+h\" = { open = \"X\", new = 1 }", 2, "\"new\" must be true or false"),
+        (
+            "[shortcuts]\n\"alt+h\" = { open = \"X\", nwe = true }", 2,
+            "unknown setting \"nwe\" in \"alt+h\". Expected open or new"
+        ),
         ("[[float]]", 1, "[[float]] needs \"app\", with a name or bundle identifier"),
         ("[[float]]\napp = true", 2, "\"app\" must be text in quotes"),
         ("[[float]]\napp = \"X\"\ntitle = \"Y\"", 3, "unknown setting \"title\" in [[float]]. Expected app"),
