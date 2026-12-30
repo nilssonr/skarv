@@ -304,7 +304,7 @@ final class Tiler {
             let traits = tracker.table.controlled[window]
         else { return }
         if button == .right, !traits.isResizable || layout.isZoomed(window) { return }
-        SkarvApp.log.debug("fn + drag started on window \(window), \(self.places[window] == nil ? "without" : "with", privacy: .public) a place")
+        SkarvApp.log.debug("fn + \(String(describing: button), privacy: .public) drag started on window \(window), \(self.places[window] == nil ? "without" : "with", privacy: .public) a place")
         let smallest = Size(width: 100, height: 100)
         let known = smallest.union(minimums(of: [listed])[window] ?? smallest)
         // The window may be smaller than that already. It must not grow when the drag starts.
@@ -343,7 +343,7 @@ final class Tiler {
     private func endMouseDrag() {
         guard let mouse else { return }
         self.mouse = nil
-        SkarvApp.log.debug("fn + drag ended on window \(mouse.window)")
+        SkarvApp.log.debug("fn + \(String(describing: mouse.button), privacy: .public) drag ended on window \(mouse.window)")
         guard mouse.button == .left, mouse.hasMoved, let place = targets[mouse.window] else { return }
         returning = (mouse.window, ProcessInfo.processInfo.systemUptime + Self.returnTime)
         tracker.place([mouse.window: place])
