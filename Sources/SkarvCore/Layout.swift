@@ -60,6 +60,37 @@ public struct Layout: Sendable {
         return false
     }
 
+    /// Moves an edge of a window that is showing.
+    public mutating func resize(
+        _ window: WindowID, _ direction: Direction, by points: Double, minimums: [WindowID: Size], screens: [Screen]
+    ) {
+        guard let (place, area) = showing(window, screens) else { return }
+        trees[place]!.resize(window, direction, by: points, in: area, limits: SizeLimits(gap: gap, minimums: minimums))
+    }
+
+    /// Makes room for a window that is larger than its place.
+    public mutating func grow(_ window: WindowID, to size: Size, minimums: [WindowID: Size], screens: [Screen]) {
+        guard let (place, area) = showing(window, screens) else { return }
+        trees[place]!.grow(window, to: size, in: area, limits: SizeLimits(gap: gap, minimums: minimums))
+    }
+
+    private func showing(_ window: WindowID, _ screens: [Screen]) -> (Place, area: Rect)? {
+        for screen in screens {
+            if let place = place(of: screen), trees[place]?.windows.contains(window) == true {
+                return (place, screen.area.inset(by: padding))
+            }
+        }
+        return nil
+    }
+
+    /// Gives all windows on these desktops, as far as they are showing, equally large places.
+    public mutating func balance(desktops: Set<SpaceID>, minimums: [WindowID: Size], screens: [Screen]) {
+        for screen in screens {
+            guard let place = place(of: screen), desktops.contains(place.desktop) else { continue }
+            trees[place]?.balance(in: screen.area.inset(by: padding), limits: SizeLimits(gap: gap, minimums: minimums))
+        }
+    }
+
     /// Takes over the windows that are showing now, from front to back, and gives the place of each one.
     /// Windows that are gone leave their space to others, and new ones get a place.
     ///

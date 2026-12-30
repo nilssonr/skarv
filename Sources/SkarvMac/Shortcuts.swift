@@ -9,6 +9,7 @@ final class Shortcuts {
     private(set) var problems: [String] = []
     private let bindings: [Binding]
     private let perform: (Action) -> Void
+    private var repeating: (id: UInt32, timer: Timer)?
     private var registered: [UInt32: (reference: EventHotKeyRef, bindings: [Binding])] = [:]
 
     /// While a password field has the keyboard, macOS may hold back shortcuts.
@@ -32,6 +33,7 @@ final class Shortcuts {
     }
 
     @objc private func register() {
+        stopRepeating()
         for (reference, _) in registered.values { UnregisterEventHotKey(reference) }
         registered = [:]
         problems = []
@@ -62,7 +64,9 @@ final class Shortcuts {
     private static let signature: OSType = 0x736B_7276  // "skrv"
 
     private func installHandler() {
-        var kind = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        let kinds = [kEventHotKeyPressed, kEventHotKeyReleased].map {
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
+        }
         InstallEventHandler(
             GetEventDispatcherTarget(),
             { _, event, context in
@@ -77,13 +81,17 @@ final class Shortcuts {
                     event, EventParamName(kEventParamKeyModifiers), EventParamType(typeUInt32), nil, MemoryLayout<UInt32>.size,
                     nil, &modifiers)
                 let eventModifiers = modifiers
+                let isPressed = GetEventKind(event) == UInt32(kEventHotKeyPressed)
                 let shortcuts = Unmanaged<Shortcuts>.fromOpaque(context).takeUnretainedValue()
-                MainActor.assumeIsolated { shortcuts.pressed(number, eventModifiers) }
+                MainActor.assumeIsolated {
+                    if isPressed { shortcuts.pressed(number, eventModifiers) } else { shortcuts.released(number) }
+                }
                 return noErr
-            }, 1, &kind, Unmanaged.passRetained(self).toOpaque(), nil)
+            }, kinds.count, kinds, Unmanaged.passRetained(self).toOpaque(), nil)
     }
 
     private func pressed(_ id: UInt32, _ eventModifiers: UInt32) {
+        stopRepeating()
         guard let bindings = registered[id]?.bindings else { return }
         let flags = CGEventSource.flagsState(.combinedSessionState).rawValue
         SkarvApp.log.debug("Keys down: \(String(flags, radix: 16), privacy: .public), event: \(String(eventModifiers, radix: 16), privacy: .public)")
@@ -94,6 +102,37 @@ final class Shortcuts {
         }
         SkarvApp.log.debug("Shortcut \(binding.text, privacy: .public)")
         perform(binding.action)
+        // Without a modifier there is no way to notice that a release was missed, and it would never stop.
+        if binding.action.repeats, !binding.shortcut.modifiers.isEmpty { startRepeating(binding, id) }
+    }
+
+    /// The next shortcut can be pressed before the keys of the one before are up.
+    private func released(_ id: UInt32) {
+        if repeating?.id == id { stopRepeating() }
+    }
+
+    /// macOS repeats a key that is held for typing, but not a shortcut. This uses the user's speed for typing.
+    private func startRepeating(_ binding: Binding, _ id: UInt32) {
+        let timer = Timer(
+            fire: Date(timeIntervalSinceNow: NSEvent.keyRepeatDelay), interval: max(NSEvent.keyRepeatInterval, 0.03), repeats: true
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                // In case macOS doesn't say that the keys were released, for example when the screen locks.
+                let flags = CGEventSource.flagsState(.combinedSessionState)
+                guard flags.isSuperset(of: binding.shortcut.modifiers.eventFlags),
+                    Self.choose(from: [binding], flags: flags.rawValue) != nil
+                else { return self.stopRepeating() }
+                self.perform(binding.action)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        repeating = (id, timer)
+    }
+
+    private func stopRepeating() {
+        repeating?.timer.invalidate()
+        repeating = nil
     }
 
     /// The low bits tell which ctrl key is down. Apple doesn't document them, but they are in IOKit's
@@ -110,6 +149,17 @@ final class Shortcuts {
 }
 
 extension Set<Shortcut.Modifier> {
+    fileprivate var eventFlags: CGEventFlags {
+        reduce(into: []) { flags, modifier in
+            switch modifier {
+            case .cmd: flags.insert(.maskCommand)
+            case .alt: flags.insert(.maskAlternate)
+            case .ctrl: flags.insert(.maskControl)
+            case .shift: flags.insert(.maskShift)
+            }
+        }
+    }
+
     fileprivate var carbonFlags: UInt32 {
         reduce(0) { flags, modifier in
             switch modifier {
