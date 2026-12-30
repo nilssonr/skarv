@@ -15,3 +15,14 @@ public struct Color: Equatable, Sendable {
         blue = Double(number & 0xFF) / 255
     }
 }
+
+/// The line around the window that has the keyboard.
+public struct BorderStyle: Equatable, Sendable {
+    /// There is no border if this is 0.
+    public var width = 3.0
+    public var color = Color("#0a84ff")!
+    /// The corners of the window itself. The line goes around them.
+    public var radius = 16.0
+
+    public init() {}
+}

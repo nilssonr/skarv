@@ -14,7 +14,7 @@ final class DropPreview {
         }
         let panel = self.panel ?? Self.makePanel()
         self.panel = panel
-        let color = NSColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: 1)
+        let color = NSColor(color)
         panel.contentView!.layer!.backgroundColor = color.withAlphaComponent(0.3).cgColor
         panel.contentView!.layer!.borderColor = color.cgColor
         panel.setFrame(

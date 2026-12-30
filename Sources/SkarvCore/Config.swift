@@ -8,17 +8,24 @@ public struct Config: Equatable, Sendable {
     public var minimums = SizeRules()
     /// Marks the window that a dragged one will swap places with.
     public var dropColor = Color("#0a84ff")!
+    public var border = BorderStyle()
     public var shortcuts: [Binding] = []
 
     public init() {}
 
     public init(toml text: String) throws(ConfigError) {
         let root = try TOML.parse(text)
-        try root.allowOnly(["layout", "drop", "shortcuts", "float", "minimum"], in: "the file")
+        try root.allowOnly(["layout", "border", "drop", "shortcuts", "float", "minimum"], in: "the file")
         if let layout = try root.table("layout") {
             try layout.allowOnly(["gap", "padding"], in: "[layout]")
             gap = try layout.points("gap") ?? gap
             padding = try layout.points("padding") ?? padding
+        }
+        if let table = try root.table("border") {
+            try table.allowOnly(["width", "color", "radius"], in: "[border]")
+            border.width = try table.points("width", upTo: 20) ?? border.width
+            border.color = try table.color("color") ?? border.color
+            border.radius = try table.points("radius", upTo: 100) ?? border.radius
         }
         if let drop = try root.table("drop") {
             try drop.allowOnly(["color"], in: "[drop]")

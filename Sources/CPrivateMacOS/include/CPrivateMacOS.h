@@ -20,6 +20,16 @@ CFArrayRef CGSCopySpacesForWindows(int connection, int kinds, CFArrayRef windowN
 // Moves all windows of an app to a space, and opens its new windows there. Space 0 ends that, and the windows stay.
 CGError CGSProcessAssignToSpace(int connection, pid_t app, uint64_t space);
 
+// The frame of any window, with the origin at the top left of the main screen.
+CGError CGSGetWindowBounds(int connection, CGWindowID windowNumber, CGRect *frame);
+
+// Calls a function when a window moved (806), was resized (807) or went above or below others (808). The data starts with the
+// window number. macOS only tells about the windows of the last request, which replaces the one before.
+CGError CGSRegisterConnectionNotifyProc(
+    int connection, void (*function)(uint32_t event, void *data, size_t length, void *context, int connection), uint32_t event,
+    void *context);
+CGError CGSRequestNotificationsForWindows(int connection, const CGWindowID *windowNumbers, int count);
+
 // Finds the front window at a point, also of other apps. The three numbers are always 0, 1 and 0.
 CGError CGSFindWindowAndOwner(
     int connection, int zero, int one, int otherZero, const CGPoint *point, CGPoint *pointInWindow, CGWindowID *windowNumber,

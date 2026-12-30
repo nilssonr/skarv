@@ -7,6 +7,13 @@
 gap = 4
 padding = 4
 
+# The line around the window that has the keyboard, in points. It lies in the gap between windows, so it is best not wider than
+# that. Windows don't all have the same corners. radius should match most of yours. width = 0 turns the border off.
+[border]
+width = 3
+color = "#0a84ff"
+radius = 16
+
 # Hold fn and drag to move a window. Drop a tiled window on another one to swap them. Escape cancels the drag.
 # fn with the right button, or fn + shift, resizes. The color marks the window that you will swap with.
 [drop]
