@@ -48,6 +48,18 @@ public struct Layout: Sendable {
         screen.desktop.map { Place(screen: screen.id, desktop: $0) }
     }
 
+    /// Moves a window beside another one, and gives false if they aren't on the same desktop.
+    public mutating func warp(_ window: WindowID, _ direction: Direction, to target: WindowID, screens: [Screen]) -> Bool {
+        for screen in screens {
+            guard let place = place(of: screen), let tree = trees[place], tree.windows.contains(window),
+                tree.windows.contains(target)
+            else { continue }
+            trees[place]!.warp(window, direction, to: target, in: screen.area.inset(by: padding), gap: gap)
+            return true
+        }
+        return false
+    }
+
     /// Takes over the windows that are showing now, from front to back, and gives the place of each one.
     /// Windows that are gone leave their space to others, and new ones get a place.
     ///

@@ -15,6 +15,7 @@ final class WindowTracker {
     private var timer: Timer?
     /// Called after every comparison, and when skarv gained control of windows.
     var onUpdate: () -> Void = {}
+    var onClosed: (WindowID) -> Void = { _ in }
 
     func start() {
         guard timer == nil else { return }
@@ -63,6 +64,23 @@ final class WindowTracker {
         }
     }
 
+    func focus(_ window: WindowID) {
+        guard let app = table.listed[window]?.app else { return }
+        SkarvApp.log.debug("Focus window \(window)")
+        for (other, connection) in connections where other != app { connection.cancelFocus() }
+        connections[app]?.focus(window)
+    }
+
+    func askIfClosed(_ window: WindowID) {
+        guard let app = table.listed[window]?.app else { return onClosed(window) }
+        connections[app]?.askIfClosed(window)
+    }
+
+    /// Reads the window list now, before an action that depends on it.
+    func compareNow() {
+        if timer != nil { compare() }
+    }
+
     /// Compares once more, sooner than the timer would.
     func compare(after delay: Double) {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
@@ -95,6 +113,8 @@ final class WindowTracker {
             table.gainedControl(of: windows)
             for id in table.controlled.keys where before[id] == nil { SkarvApp.log.debug("Found window \(id)") }
             onUpdate()
+        case .closed(let window):
+            onClosed(window)
         case .lostControl(let window):
             table.lostControl(of: window)
         case .failed(let windows, let failure):

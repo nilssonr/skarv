@@ -24,6 +24,8 @@ public enum SkarvApp {
         let shortcuts = Shortcuts((try? config.get())?.shortcuts ?? []) { action in
             switch action {
             case .open(let app, let new): AppLauncher.open(app, new: new)
+            case .focus(let direction): tiler.focus(direction)
+            case .warp(let direction): tiler.warp(direction)
             }
         }
         shortcuts.start()

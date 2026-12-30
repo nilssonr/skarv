@@ -2,14 +2,24 @@ import CoreGraphics
 import Foundation
 import SkarvCore
 
-/// The system's own list of windows. It is complete and doesn't depend on whether apps answer.
+/// The system's own list of windows, from front to back. It is complete and doesn't depend on whether apps answer.
 enum WindowList {
     /// Gives nil when macOS doesn't return a list.
     static func read() -> [ListedWindow]? {
-        guard let list = CGWindowListCopyWindowInfo([.excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
-            return nil
-        }
-        return list.compactMap(window)
+        guard let list = CGWindowListCopyWindowInfo([.excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
+            // Only the list of windows on screen goes from front to back. The full list has no useful order.
+            let onScreen = CGWindowListCopyWindowInfo([.excludeDesktopElements, .optionOnScreenOnly], kCGNullWindowID)
+                as? [[String: Any]]
+        else { return nil }
+        let frontToBack = onScreen.compactMap { $0[kCGWindowNumber as String] as? WindowID }
+        return sort(list.compactMap(window), frontToBack: frontToBack)
+    }
+
+    /// Windows that aren't on screen come last.
+    static func sort(_ windows: [ListedWindow], frontToBack: [WindowID]) -> [ListedWindow] {
+        let ranks = Dictionary(zip(frontToBack, 0...), uniquingKeysWith: { first, _ in first })
+        func rank(_ window: ListedWindow) -> Int { ranks[window.id] ?? .max }
+        return windows.sorted { (rank($0), $0.id) < (rank($1), $1.id) }
     }
 
     private static func window(_ info: [String: Any]) -> ListedWindow? {

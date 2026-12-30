@@ -105,8 +105,9 @@ extension TOML.Table {
 
 extension TOML.Entry {
     fileprivate func action(for shortcut: String) throws(ConfigError) -> Action {
+        if case .string(let words) = value, let action = Action(words: words) { return action }
         guard case .table(let table) = value else {
-            throw ConfigError(line: line, "\"\(shortcut)\" needs an action, such as { open = \"Terminal\" }")
+            throw ConfigError(line: line, "\"\(shortcut)\" needs an action: \(Action.examples)")
         }
         try table.allowOnly(["open", "new"], in: "\"\(shortcut)\"")
         guard let app = try table.string("open") else {

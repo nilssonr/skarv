@@ -14,8 +14,19 @@ padding = 4
 # in your language, or is in a folder of its own. With new = true it starts another copy, even if the
 # app is running.
 #
+# "focus" goes to the nearest window in a direction, and "warp" moves the window there. The directions are west,
+# south, north and east.
+#
 # [shortcuts]
 # "cmd+alt+return" = { open = "Terminal", new = true }
+# "alt+h" = "focus west"
+# "alt+j" = "focus south"
+# "alt+k" = "focus north"
+# "alt+l" = "focus east"
+# "alt+shift+h" = "warp west"
+# "alt+shift+j" = "warp south"
+# "alt+shift+k" = "warp north"
+# "alt+shift+l" = "warp east"
 
 # Windows of these apps are never arranged. Use the name of the app or its bundle identifier, and one
 # [[float]] for every app. System Settings always floats.

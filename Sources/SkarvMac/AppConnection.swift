@@ -8,6 +8,8 @@ final class AppConnection: Thread, @unchecked Sendable {
     enum Report: Sendable {
         case gainedControl([WindowID: WindowTraits])
         case lostControl(WindowID)
+        /// An answer to `askIfClosed`. Nothing is reported if the window is only minimized or hidden.
+        case closed(WindowID)
         case failed(Set<WindowID>, ControlFailure)
     }
 
@@ -16,6 +18,9 @@ final class AppConnection: Thread, @unchecked Sendable {
         var request: Request?
         /// Where windows should go. A newer place for a window replaces one that wasn't used yet.
         var places: [WindowID: Rect] = [:]
+        /// The window that should get focus. Only the last one matters.
+        var focus: (window: WindowID, asked: ContinuousClock.Instant)?
+        var maybeClosed: WindowID?
         var runLoop: CFRunLoop?
         var isStopped = false
     }
@@ -61,6 +66,22 @@ final class AppConnection: Thread, @unchecked Sendable {
         wake()
     }
 
+    func focus(_ window: WindowID) {
+        shared.withLock { $0.focus = (window, .now) }
+        wake()
+    }
+
+    /// An app can keep a closed window. In the window list it looks the same as a minimized one.
+    func askIfClosed(_ window: WindowID) {
+        shared.withLock { $0.maybeClosed = window }
+        wake()
+    }
+
+    /// Focus moved to another app, so an older request must not take it back later.
+    func cancelFocus() {
+        shared.withLock { $0.focus = nil }
+    }
+
     /// Forgets places that weren't used yet, for example because the app is busy.
     func cancelPlaces() {
         shared.withLock { $0.places = [:] }
@@ -98,8 +119,57 @@ final class AppConnection: Thread, @unchecked Sendable {
     }
 
     private func work() {
+        focusWindow()
         handleRequest()
         placeWindows()
+        checkIfClosed()
+    }
+
+    private func checkIfClosed() {
+        guard let id = shared.withLock({ $0.maybeClosed.take() }), let window = elements[id] else { return }
+        var isHidden: CFTypeRef?
+        let hiddenError = AXUIElementCopyAttributeValue(element, kAXHiddenAttribute as CFString, &isHidden)
+        if hiddenError == .cannotComplete { return askAgain(id) }
+        if isHidden as? Bool == true { return }
+        var isMinimized: CFTypeRef?
+        switch AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &isMinimized) {
+        case .invalidUIElement: report(.closed(id))
+        case .success where isMinimized as? Bool == false: report(.closed(id))
+        case .cannotComplete: askAgain(id)
+        default: break
+        }
+    }
+
+    /// The app is busy, for example because it saves what was in the window. A newer question goes first.
+    private func askAgain(_ id: WindowID) {
+        shared.withLock { if $0.maybeClosed == nil { $0.maybeClosed = id } }
+        mustTryAgain = true
+    }
+
+    private func focusWindow() {
+        guard let (id, asked) = shared.withLock({ $0.focus.take() }) else { return }
+        // The app was busy, and the user has probably moved on.
+        guard ContinuousClock.now - asked < .milliseconds(500) else {
+            return SkarvApp.log.info("Window \(id) didn't get focus, because its app was busy")
+        }
+        if elements[id] == nil, case .success(let found) = readWindows() { elements[id] = found[id] }
+        guard var window = elements[id] else { return SkarvApp.log.error("Window \(id) can't get focus: its app doesn't name it") }
+        // The window first, so that the app comes to the front with the right one.
+        var mainError = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+        // The element can be out of date, as in `setFrame`.
+        if mainError == .invalidUIElement, case .success(let found) = readWindows(), let new = found[id] {
+            elements[id] = new
+            window = new
+            mainError = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+        }
+        let errors = [
+            mainError,
+            AXUIElementPerformAction(window, kAXRaiseAction as CFString),
+            AXUIElementSetAttributeValue(element, kAXFrontmostAttribute as CFString, kCFBooleanTrue),
+        ].filter { $0 != .success }
+        if !errors.isEmpty {
+            SkarvApp.log.error("Window \(id) didn't take focus: Accessibility errors \(errors.map(\.rawValue), privacy: .public)")
+        }
     }
 
     private func placeWindows() {
