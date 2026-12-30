@@ -27,6 +27,8 @@ public enum SkarvApp {
             border.watch(Set(tracker.table.listed.values.filter(\.isOnScreen).map(\.id)))
         }
         border.start()
+        // It would slide away with the old desktop, while the window stays on screen.
+        drag.onStart = { border.update() }
         let preview = DropPreview()
         tiler.onPreview = { preview.show($0, color: $1) }
         let mouse = Mouse(movable: tiler.movable) { tiler.handle($0) }
