@@ -85,6 +85,36 @@ struct LayoutTests {
         #expect(update(screens: [left], windows: [window(2), window(1), window(3)]) == before)
     }
 
+    @Test mutating func droppedWindowsSwapPlaces() {
+        let before = threeWindows()
+        var hasSwapped = layout.swap(1, 3, screens: [left])
+        #expect(hasSwapped)
+        let after = update(screens: [left], windows: [window(1), window(2), window(3)])
+        #expect(after == [1: before[3]!, 2: before[2]!, 3: before[1]!])
+        for other in [1, 99] as [WindowID] {
+            hasSwapped = layout.swap(1, other, screens: [left])
+            #expect(!hasSwapped)
+        }
+    }
+
+    @Test mutating func aWindowCanOnlyBeDroppedOnAnotherOne() {
+        let places = threeWindows()
+        let center = places[3]!.center
+        let point = Point(x: center.x, y: center.y)
+        #expect(layout.window(at: point, besides: 1, in: places, screens: [left]) == 3)
+        #expect(layout.window(at: point, besides: 3, in: places, screens: [left]) == nil)
+        // At the edge of the screen there is no window.
+        #expect(layout.window(at: Point(x: 1, y: 600), besides: 3, in: places, screens: [left]) == nil)
+    }
+
+    @Test mutating func windowsOnOtherScreensDoNotSwap() {
+        let places = update(screens: [left, right], windows: [window(1), window(2, x: 1900)])
+        let center = places[2]!.center
+        #expect(layout.window(at: Point(x: center.x, y: center.y), besides: 1, in: places, screens: [left, right]) == nil)
+        let hasSwapped = layout.swap(1, 2, screens: [left, right])
+        #expect(!hasSwapped)
+    }
+
     @Test mutating func theOldPlaceIsForgottenIfTheOthersChanged() {
         _ = threeWindows()
         _ = update(screens: [left], windows: [window(1), window(3)], spaces: [2: [10]])

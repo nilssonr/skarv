@@ -52,7 +52,7 @@ final class Mouse {
             guard last != nil, let point = tap?.takePoint() else { return }
             last = point
             return handle(.moved(point))
-        case .ended:
+        case .ended, .cancelled:
             last = nil
         }
         handle(event)
@@ -74,6 +74,8 @@ private final class MouseTap: Thread, @unchecked Sendable {
 
     // Used only on this thread.
     private var port: CFMachPort?
+    /// Only on during a drag, so that skarv sees no other keys.
+    private var keyPort: CFMachPort?
     private var filter = MouseFilter()
     private var last = Point(x: 0, y: 0)
 
@@ -98,6 +100,7 @@ private final class MouseTap: Thread, @unchecked Sendable {
             if port == nil { Thread.sleep(forTimeInterval: 1) } else { CFRunLoopRunInMode(.defaultMode, 1, false) }
         }
         if let port { CFMachPortInvalidate(port) }
+        if let keyPort { CFMachPortInvalidate(keyPort) }
     }
 
     /// Runs once a second. macOS turns the tap off when it takes too long, or when the permission is removed.
@@ -109,20 +112,42 @@ private final class MouseTap: Thread, @unchecked Sendable {
         let types: [CGEventType] = [
             .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseDragged, .rightMouseUp,
         ]
-        port = CGEvent.tapCreate(
-            tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
-            eventsOfInterest: types.reduce(0) { $0 | 1 << CGEventMask($1.rawValue) },
-            callback: { _, type, event, context in
-                let tap = Unmanaged<MouseTap>.fromOpaque(context!).takeUnretainedValue()
-                return tap.takes(event, type) ? nil : Unmanaged.passUnretained(event)
-            }, userInfo: Unmanaged.passUnretained(self).toOpaque())
+        port = makePort(for: types) { _, type, event, context in
+            let tap = Unmanaged<MouseTap>.fromOpaque(context!).takeUnretainedValue()
+            return tap.takes(event, type) ? nil : Unmanaged.passUnretained(event)
+        }
+        keyPort = makePort(for: [.keyDown]) { _, type, event, context in
+            let tap = Unmanaged<MouseTap>.fromOpaque(context!).takeUnretainedValue()
+            return tap.takesKey(event, type) ? nil : Unmanaged.passUnretained(event)
+        }
+        if let keyPort { CGEvent.tapEnable(tap: keyPort, enable: false) }
+        if port == nil || keyPort == nil {
+            // Both or none, so that the next attempt starts over.
+            for port in [port, keyPort].compactMap(\.self) { CFMachPortInvalidate(port) }
+            (port, keyPort) = (nil, nil)
+        }
         let failed = port == nil
         let hadFailed = shared.withLock { shared in
             defer { shared.hasFailed = failed }
             return shared.hasFailed
         }
         if failed, !hadFailed { SkarvApp.log.error("macOS doesn't let skarv see mouse clicks, so fn + drag doesn't work") }
+    }
+
+    private func makePort(for types: [CGEventType], callback: @escaping CGEventTapCallBack) -> CFMachPort? {
+        let port = CGEvent.tapCreate(
+            tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+            eventsOfInterest: types.reduce(0) { $0 | 1 << CGEventMask($1.rawValue) }, callback: callback,
+            userInfo: Unmanaged.passUnretained(self).toOpaque())
         if let port { CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, port, 0), .defaultMode) }
+        return port
+    }
+
+    /// Escape cancels the drag. If macOS turned this tap off, the next drag turns it on again.
+    private func takesKey(_ event: CGEvent, _ type: CGEventType) -> Bool {
+        guard type == .keyDown, event.getIntegerValueField(.keyboardEventKeycode) == 53, filter.cancel() else { return false }
+        send(.cancelled, last)
+        return true
     }
 
     private func takes(_ event: CGEvent, _ type: CGEventType) -> Bool {
@@ -144,7 +169,7 @@ private final class MouseTap: Thread, @unchecked Sendable {
         default:
             // The tap was turned off. `connect` turns it on again if skarv still has permission.
             SkarvApp.log.notice("macOS turned off the mouse tap (\(type.rawValue))")
-            if filter.reset() { report(.ended(last)) }
+            if filter.reset() { send(.ended(last), last) }
             connect()
             return false
         }
@@ -154,6 +179,11 @@ private final class MouseTap: Thread, @unchecked Sendable {
 
     private func send(_ event: MouseFilter.Event, _ point: Point) {
         last = point
+        switch event {
+        case .began: CGEvent.tapEnable(tap: keyPort!, enable: true)
+        case .ended, .cancelled: CGEvent.tapEnable(tap: keyPort!, enable: false)
+        case .moved: break
+        }
         guard case .moved = event else { return report(event) }
         // The main thread can be slower than the mouse. It then skips points instead of falling behind.
         let isWaiting = shared.withLock { shared in

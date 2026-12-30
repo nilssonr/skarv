@@ -71,10 +71,21 @@ final class Tiler {
         /// What the app allows, as far as it is known.
         var minimum: Size
         var hasMoved = false
+        /// The window that it swaps places with if it is dropped now.
+        var target: WindowID?
     }
 
     /// The window that is dragged with fn now.
-    private var mouse: MouseDrag?
+    private var mouse: MouseDrag? {
+        didSet {
+            let frame = mouse?.target.flatMap { places[$0] }
+            if frame != previewed { onPreview(frame, config.dropColor) }
+            previewed = frame
+        }
+    }
+    private var previewed: Rect?
+    /// Called with the place that the dragged window will get, or nil when it goes back to its own.
+    var onPreview: (Rect?, Color) -> Void = { _, _ in }
     /// A tiled window that was dropped and is on its way back to its place.
     private var returning: (window: WindowID, until: Double)?
     private static let returnTime = 0.5
@@ -295,6 +306,11 @@ final class Tiler {
         case .ended(let point):
             continueMouseDrag(to: point)
             endMouseDrag()
+        case .cancelled:
+            guard let start = mouse?.start else { return }
+            continueMouseDrag(to: start)
+            mouse?.target = nil
+            endMouseDrag()
         }
     }
 
@@ -329,6 +345,8 @@ final class Tiler {
             frame.x += change.x
             frame.y += change.y
             tracker.place([mouse.window: frame])
+            guard places[mouse.window] != nil, let displays = PrivateMacOS.displaySpaces() else { return }
+            self.mouse!.target = layout.window(at: point, besides: mouse.window, in: places, screens: Self.screens(displays))
         case .resize:
             guard let place = places[mouse.window] else {
                 return tracker.place([mouse.window: mouse.frame.moving(mouse.corner, by: change, minimum: mouse.minimum)])
@@ -350,6 +368,11 @@ final class Tiler {
         self.mouse = nil
         SkarvApp.log.debug("fn + drag to \(String(describing: mouse.action), privacy: .public) ended on window \(mouse.window)")
         guard mouse.action == .move, mouse.hasMoved, let place = targets[mouse.window] else { return }
+        if let target = mouse.target, let displays = PrivateMacOS.displaySpaces(),
+            layout.swap(mouse.window, target, screens: Self.screens(displays))
+        {
+            return update()
+        }
         returning = (mouse.window, ProcessInfo.processInfo.systemUptime + Self.returnTime)
         tracker.place([mouse.window: place])
     }

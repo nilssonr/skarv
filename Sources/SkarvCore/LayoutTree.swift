@@ -76,6 +76,11 @@ public struct LayoutTree: Equatable, Sendable {
         root = root?.replacing(window) { .window(new) }
     }
 
+    /// The places keep their sizes.
+    public mutating func swap(_ first: WindowID, _ second: WindowID) {
+        root = root?.swapping(first, second)
+    }
+
     /// Takes a window out. The other side of its split gets the space.
     public mutating func remove(_ window: WindowID) {
         root = root?.removing(window)
@@ -125,6 +130,15 @@ extension LayoutTree.Node {
             let parts = Self.divide(area, direction, ratio: ratio, first, second, limits: limits)
             first.visit(in: parts.first, limits: limits, body)
             second.visit(in: parts.second, limits: limits, body)
+        }
+    }
+
+    func swapping(_ a: WindowID, _ b: WindowID) -> Self {
+        switch self {
+        case .window(let id):
+            .window(id == a ? b : id == b ? a : id)
+        case .split(let direction, let ratio, let first, let second):
+            .split(direction, ratio: ratio, first: first.swapping(a, b), second: second.swapping(a, b))
         }
     }
 

@@ -21,6 +21,8 @@ public enum SkarvApp {
         let drag = WindowDrag(file: folder.appending(path: "drag.json"))
         let tiler = Tiler(tracker: tracker, config: config.loaded.config, drag: drag)
         tracker.onUpdate = { tiler.update() }
+        let preview = DropPreview()
+        tiler.onPreview = { preview.show($0, color: $1) }
         let mouse = Mouse(movable: tiler.movable) { tiler.handle($0) }
         // Tells `done` the reason if the action can't be done.
         let perform = { (action: Action, done: @escaping (String?) -> Void) in
