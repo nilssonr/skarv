@@ -130,9 +130,11 @@ private final class MouseTap: Thread, @unchecked Sendable {
         let result: (isTaken: Bool, event: MouseFilter.Event?)
         switch type {
         case .leftMouseDown, .rightMouseDown:
-            let others: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift]
-            let withFn = event.flags.contains(.maskSecondaryFn) && event.flags.isDisjoint(with: others)
-            result = filter.pressed(type == .leftMouseDown ? .left : .right, at: point, withFn: withFn) {
+            let button = type == .leftMouseDown ? MouseButton.left : .right
+            let action = MouseAction(
+                button, fn: event.flags.contains(.maskSecondaryFn), shift: event.flags.contains(.maskShift),
+                others: !event.flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate]))
+            result = filter.pressed(button, at: point, action: action) {
                 PrivateMacOS.window(at: event.location).flatMap { movable.windows.contains($0) ? $0 : nil }
             }
         case .leftMouseDragged, .rightMouseDragged:

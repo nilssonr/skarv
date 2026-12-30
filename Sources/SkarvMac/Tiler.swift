@@ -61,7 +61,7 @@ final class Tiler {
 
     private struct MouseDrag {
         var window: WindowID
-        var button: MouseButton
+        var action: MouseAction
         var start: Point
         /// At the start.
         var frame: Rect
@@ -290,7 +290,7 @@ final class Tiler {
 
     func handle(_ event: MouseFilter.Event) {
         switch event {
-        case .began(let window, let button, let point): beginMouseDrag(of: window, button, at: point)
+        case .began(let window, let action, let point): beginMouseDrag(of: window, action, at: point)
         case .moved(let point): continueMouseDrag(to: point)
         case .ended(let point):
             continueMouseDrag(to: point)
@@ -298,19 +298,19 @@ final class Tiler {
         }
     }
 
-    private func beginMouseDrag(of window: WindowID, _ button: MouseButton, at point: Point) {
+    private func beginMouseDrag(of window: WindowID, _ action: MouseAction, at point: Point) {
         tracker.compareNow()
         guard state == .arranging, !drag.isActive, let listed = tracker.table.listed[window], listed.isOnScreen,
             let traits = tracker.table.controlled[window]
         else { return }
-        if button == .right, !traits.isResizable || layout.isZoomed(window) { return }
-        SkarvApp.log.debug("fn + \(String(describing: button), privacy: .public) drag started on window \(window), \(self.places[window] == nil ? "without" : "with", privacy: .public) a place")
+        if action == .resize, !traits.isResizable || layout.isZoomed(window) { return }
+        SkarvApp.log.debug("fn + drag to \(String(describing: action), privacy: .public) started on window \(window), \(self.places[window] == nil ? "without" : "with", privacy: .public) a place")
         let smallest = Size(width: 100, height: 100)
         let known = smallest.union(minimums(of: [listed])[window] ?? smallest)
         // The window may be smaller than that already. It must not grow when the drag starts.
         let minimum = Size(width: min(known.width, listed.frame.width), height: min(known.height, listed.frame.height))
         mouse = MouseDrag(
-            window: window, button: button, start: point, frame: listed.frame, place: places[window],
+            window: window, action: action, start: point, frame: listed.frame, place: places[window],
             corner: Corner(of: listed.frame, nearestTo: point), minimum: minimum)
     }
 
@@ -318,13 +318,13 @@ final class Tiler {
         guard let mouse, point != mouse.start || mouse.hasMoved else { return }
         self.mouse!.hasMoved = true
         let change = Point(x: point.x - mouse.start.x, y: point.y - mouse.start.y)
-        switch mouse.button {
-        case .left:
+        switch mouse.action {
+        case .move:
             var frame = mouse.frame
             frame.x += change.x
             frame.y += change.y
             tracker.place([mouse.window: frame])
-        case .right:
+        case .resize:
             guard let place = places[mouse.window] else {
                 return tracker.place([mouse.window: mouse.frame.moving(mouse.corner, by: change, minimum: mouse.minimum)])
             }
@@ -343,8 +343,8 @@ final class Tiler {
     private func endMouseDrag() {
         guard let mouse else { return }
         self.mouse = nil
-        SkarvApp.log.debug("fn + \(String(describing: mouse.button), privacy: .public) drag ended on window \(mouse.window)")
-        guard mouse.button == .left, mouse.hasMoved, let place = targets[mouse.window] else { return }
+        SkarvApp.log.debug("fn + drag to \(String(describing: mouse.action), privacy: .public) ended on window \(mouse.window)")
+        guard mouse.action == .move, mouse.hasMoved, let place = targets[mouse.window] else { return }
         returning = (mouse.window, ProcessInfo.processInfo.systemUptime + Self.returnTime)
         tracker.place([mouse.window: place])
     }
@@ -357,7 +357,7 @@ final class Tiler {
             if listed[mouse.window]?.isOnScreen != true {
                 // It was closed.
                 self.mouse = nil
-            } else if mouse.button == .left, places[mouse.window] != nil {
+            } else if mouse.action == .move, places[mouse.window] != nil {
                 return true
             }
         }

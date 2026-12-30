@@ -12,10 +12,25 @@ public enum MouseButton: Sendable {
     case left, right
 }
 
+/// What a drag does with the window.
+public enum MouseAction: Sendable {
+    case move, resize
+
+    /// Nil if the click is for the app. Shift is for trackpads, where dragging with the right button is hard.
+    public init?(_ button: MouseButton, fn: Bool, shift: Bool, others: Bool) {
+        guard fn, !others else { return nil }
+        switch (button, shift) {
+        case (.left, false): self = .move
+        case (.right, false), (.left, true): self = .resize
+        case (.right, true): return nil
+        }
+    }
+}
+
 /// Decides which mouse events skarv takes. The app under the pointer gets all others, unchanged.
 public struct MouseFilter: Sendable {
     public enum Event: Equatable, Sendable {
-        case began(WindowID, MouseButton, Point)
+        case began(WindowID, MouseAction, Point)
         case moved(Point)
         case ended(Point)
     }
@@ -29,9 +44,9 @@ public struct MouseFilter: Sendable {
 
     public init() {}
 
-    /// `window` is only called if fn is held. It gives the window under the pointer, if skarv may move it.
+    /// `action` is nil if the click is for the app. `window` is only called if it isn't. It gives the window under the pointer, if skarv may move it.
     public mutating func pressed(
-        _ button: MouseButton, at point: Point, withFn: Bool, window: () -> WindowID?
+        _ button: MouseButton, at point: Point, action: MouseAction?, window: () -> WindowID?
     ) -> (isTaken: Bool, event: Event?) {
         // It can't go down twice, so macOS sent its release elsewhere, for example to another user's session.
         if active == button {
@@ -44,11 +59,11 @@ public struct MouseFilter: Sendable {
             taken.insert(button)
             return (true, nil)
         }
-        guard withFn, let window = window() else { return (false, nil) }
+        guard let action, let window = window() else { return (false, nil) }
         active = button
         last = point
         taken.insert(button)
-        return (true, .began(window, button, point))
+        return (true, .began(window, action, point))
     }
 
     /// The drag goes on when fn is released before the button.

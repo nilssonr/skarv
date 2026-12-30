@@ -17,7 +17,7 @@ struct MouseFilterTests {
     @Test func clicksWithoutFnAreNeverTaken() {
         var filter = MouseFilter()
         for button in [MouseButton.left, .right] {
-            let pressed = filter.pressed(button, at: a, withFn: false) {
+            let pressed = filter.pressed(button, at: a, action: nil) {
                 Issue.record("The window doesn't matter")
                 return 1
             }
@@ -29,23 +29,23 @@ struct MouseFilterTests {
 
     @Test func clicksWithFnBesideAWindowAreNotTaken() {
         var filter = MouseFilter()
-        expect(filter.pressed(.left, at: a, withFn: true) { nil }, false, nil)
+        expect(filter.pressed(.left, at: a, action: .move) { nil }, false, nil)
         expect(filter.dragged(.left, to: b), false, nil)
         expect(filter.released(.left, at: b), false, nil)
     }
 
     @Test func theWholeDragIsTaken() {
         var filter = MouseFilter()
-        expect(filter.pressed(.right, at: a, withFn: true) { 7 }, true, .began(7, .right, a))
+        expect(filter.pressed(.right, at: a, action: .resize) { 7 }, true, .began(7, .resize, a))
         expect(filter.dragged(.right, to: b), true, .moved(b))
         expect(filter.released(.right, at: b), true, .ended(b))
-        expect(filter.pressed(.right, at: a, withFn: false) { 7 }, false, nil)
+        expect(filter.pressed(.right, at: a, action: nil) { 7 }, false, nil)
     }
 
     @Test func theOtherButtonDoesNothingDuringADrag() {
         var filter = MouseFilter()
-        _ = filter.pressed(.left, at: a, withFn: true) { 7 }
-        expect(filter.pressed(.right, at: a, withFn: true) { 8 }, true, nil)
+        _ = filter.pressed(.left, at: a, action: .move) { 7 }
+        expect(filter.pressed(.right, at: a, action: .resize) { 8 }, true, nil)
         expect(filter.dragged(.right, to: b), true, nil)
         expect(filter.released(.left, at: b), true, .ended(b))
         // The app never saw this button go down.
@@ -54,8 +54,8 @@ struct MouseFilterTests {
 
     @Test func theOtherButtonAlsoDoesNothingAfterFnWasReleased() {
         var filter = MouseFilter()
-        _ = filter.pressed(.left, at: a, withFn: true) { 7 }
-        expect(filter.pressed(.right, at: a, withFn: false) { 8 }, true, nil)
+        _ = filter.pressed(.left, at: a, action: .move) { 7 }
+        expect(filter.pressed(.right, at: a, action: nil) { 8 }, true, nil)
         expect(filter.released(.right, at: b), true, nil)
         expect(filter.released(.left, at: b), true, .ended(b))
     }
@@ -63,9 +63,9 @@ struct MouseFilterTests {
     /// The release can go to another user's session.
     @Test func aDragWithoutAReleaseEndsAtTheNextClick() {
         var filter = MouseFilter()
-        _ = filter.pressed(.left, at: a, withFn: true) { 7 }
+        _ = filter.pressed(.left, at: a, action: .move) { 7 }
         _ = filter.dragged(.left, to: b)
-        expect(filter.pressed(.left, at: a, withFn: false) { 7 }, false, .ended(b))
+        expect(filter.pressed(.left, at: a, action: nil) { 7 }, false, .ended(b))
         expect(filter.dragged(.left, to: b), false, nil)
         expect(filter.released(.left, at: b), false, nil)
     }
@@ -74,10 +74,25 @@ struct MouseFilterTests {
         var filter = MouseFilter()
         var wasDragging = filter.reset()
         #expect(!wasDragging)
-        _ = filter.pressed(.left, at: a, withFn: true) { 7 }
+        _ = filter.pressed(.left, at: a, action: .move) { 7 }
         wasDragging = filter.reset()
         #expect(wasDragging)
         expect(filter.released(.left, at: b), false, nil)
+    }
+}
+
+struct MouseActionTests {
+    @Test func onlyFnWithOrWithoutShiftIsForSkarv() {
+        #expect(MouseAction(.left, fn: true, shift: false, others: false) == .move)
+        #expect(MouseAction(.right, fn: true, shift: false, others: false) == .resize)
+        #expect(MouseAction(.left, fn: true, shift: true, others: false) == .resize)
+        #expect(MouseAction(.right, fn: true, shift: true, others: false) == nil)
+        for button in [MouseButton.left, .right] {
+            for shift in [false, true] {
+                #expect(MouseAction(button, fn: false, shift: shift, others: false) == nil)
+                #expect(MouseAction(button, fn: true, shift: shift, others: true) == nil)
+            }
+        }
     }
 }
 
