@@ -7,9 +7,11 @@ import SkarvCore
 final class Shortcuts {
     /// Shortcuts that don't work, with the reason.
     private(set) var problems: [String] = []
-    private let bindings: [Binding]
+    private var bindings: [Binding]
     private let perform: (Action) -> Void
     private var repeating: (id: UInt32, timer: Timer)?
+    /// Never used twice, because a press can still be on its way when the shortcuts change.
+    private var lastID: UInt32 = 0
     private var registered: [UInt32: (reference: EventHotKeyRef, bindings: [Binding])] = [:]
 
     /// While a password field has the keyboard, macOS may hold back shortcuts.
@@ -21,7 +23,6 @@ final class Shortcuts {
     }
 
     func start() {
-        guard !bindings.isEmpty else { return }
         installHandler()
         register()
         // Another layout can have the characters on other keys. AppKit can hold these notifications back once
@@ -32,6 +33,12 @@ final class Shortcuts {
             suspensionBehavior: .deliverImmediately)
     }
 
+    func use(_ new: [Binding]) {
+        guard new != bindings else { return }
+        bindings = new
+        register()
+    }
+
     @objc private func register() {
         stopRepeating()
         for (reference, _) in registered.values { UnregisterEventHotKey(reference) }
@@ -40,14 +47,15 @@ final class Shortcuts {
         let layout = KeyboardLayout()
         // The same keys with left and with right ctrl are one shortcut to macOS.
         let groups = Dictionary(grouping: bindings, by: \.shortcut.withoutSide).values.sorted { $0[0].line < $1[0].line }
-        for (index, group) in groups.enumerated() {
+        for group in groups {
             let shortcut = group[0].shortcut
             let names = group.map { "\"\($0.text)\"" }.joined(separator: " and ")
             guard let code = layout.code(for: shortcut.key, withCmd: shortcut.modifiers.contains(.cmd)) else {
                 problems.append("\(names): the keyboard layout has no such key")
                 continue
             }
-            let id = UInt32(index + 1)
+            lastID += 1
+            let id = lastID
             var reference: EventHotKeyRef?
             let error = RegisterEventHotKey(
                 code, shortcut.modifiers.carbonFlags, EventHotKeyID(signature: Self.signature, id: id),

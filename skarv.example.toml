@@ -1,4 +1,5 @@
 # Copy this file to ~/.config/skarv/skarv.toml.
+# Changes apply when you save. With a mistake in the file, the settings from before stay, and `skarv status` names the line.
 # Every setting is optional. The values here are the ones skarv uses without a config file.
 
 [layout]

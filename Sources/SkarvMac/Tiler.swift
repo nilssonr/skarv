@@ -22,7 +22,7 @@ final class Tiler {
 
     private(set) var state = State.arranging
     private let tracker: WindowTracker
-    private let config: Config
+    private var config: Config
     private var layout: Layout
     private var places: [WindowID: Rect] = [:]
     /// The same, except that a zoomed window has the whole desktop.
@@ -31,7 +31,6 @@ final class Tiler {
     private var floatingByHand: [WindowID: FloatChoice] = [:]
     /// Where windows were before they got a place.
     private var originals: [WindowID: Rect] = [:]
-    private let floating: FloatingApps
     private var bundles: [AppID: String] = [:]
     private var lastFocused: WindowID?
     /// The window that gets focus if this one turns out to be closed.
@@ -56,10 +55,21 @@ final class Tiler {
     init(tracker: WindowTracker, config: Config) {
         self.tracker = tracker
         self.config = config
-        floating = config.floating
         layout = Layout(gap: config.gap, padding: config.padding)
         tracker.onClosed = { [weak self] in self?.closed($0) }
         tracker.onRefused = { [weak self] in self?.refused($0, place: $1, chosen: $2) }
+    }
+
+    func use(_ new: Config) {
+        if new.floating != config.floating {
+            // A window that was toggled back is like its app again, so it follows the new rules.
+            floatingByHand = floatingByHand.filter { $0.value.isFloating != isAppFloating($0.value.window) }
+        }
+        config = new
+        layout.gap = new.gap
+        layout.padding = new.padding
+        // Does nothing without permission. The table is empty then, and an update would drop every layout.
+        tracker.compareNow()
     }
 
     func update() {
@@ -302,12 +312,15 @@ final class Tiler {
     }
 
     private func isFloating(_ window: ListedWindow) -> Bool {
-        if let choice = floatingByHand[window.id] { return choice.isFloating }
+        floatingByHand[window.id]?.isFloating ?? isAppFloating(window)
+    }
+
+    private func isAppFloating(_ window: ListedWindow) -> Bool {
         // An app that macOS doesn't know yet is looked up again next time. Some programs have no identifier.
         if bundles[window.app] == nil, let app = NSRunningApplication(processIdentifier: window.app) {
             bundles[window.app] = app.bundleIdentifier ?? (app.isFinishedLaunching ? "" : nil)
         }
-        return floating.contains(name: window.appName, bundle: bundles[window.app] ?? "")
+        return config.floating.contains(name: window.appName, bundle: bundles[window.app] ?? "")
     }
 
     /// While the desktop is changing, and in Mission Control, macOS also lists windows of other desktops, and

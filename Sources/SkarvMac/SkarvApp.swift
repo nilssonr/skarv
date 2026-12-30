@@ -16,10 +16,9 @@ public enum SkarvApp {
 
         let permissionWindow = PermissionWindow()
         let tracker = WindowTracker()
-        let config = Result { () throws(ConfigFile.Failure) in try ConfigFile.standard.read() }
-        if case .failure(let failure) = config { log.error("Config: \(failure, privacy: .public)") }
         // Without a usable file skarv still works, and `skarv status` says what is wrong.
-        let tiler = Tiler(tracker: tracker, config: (try? config.get()) ?? Config())
+        let config = ConfigWatcher(.standard)
+        let tiler = Tiler(tracker: tracker, config: config.loaded.config)
         tracker.onUpdate = { tiler.update() }
         let perform = { (action: Action) in
             switch action {
@@ -31,8 +30,13 @@ public enum SkarvApp {
             case .toggle(let toggle): tiler.toggle(toggle)
             }
         }
-        let shortcuts = Shortcuts((try? config.get())?.shortcuts ?? [], perform: perform)
+        let shortcuts = Shortcuts(config.loaded.config.shortcuts, perform: perform)
         shortcuts.start()
+        config.onChange = {
+            tiler.use($0.config)
+            shortcuts.use($0.config.shortcuts)
+        }
+        config.start()
         let watcher = PermissionWatcher { permission in
             log.notice("Permission: \(String(describing: permission), privacy: .public)")
             permissionWindow.update(for: permission)
@@ -45,7 +49,7 @@ public enum SkarvApp {
             do {
                 switch try Command(words: words) {
                 case .status:
-                    return Reply(succeeded: true, text: status(config, watcher, tracker, tiler, shortcuts))
+                    return Reply(succeeded: true, text: status(config.loaded, watcher, tracker, tiler, shortcuts))
                 case .perform(let action):
                     watcher.check()
                     guard watcher.permission == .full else {
@@ -68,23 +72,23 @@ public enum SkarvApp {
         let delegate = AppDelegate { permissionWindow.update(for: watcher.permission) }
         app.delegate = delegate
 
-        withExtendedLifetime((lock, watcher, delegate)) { app.run() }
+        withExtendedLifetime((lock, config, watcher, delegate)) { app.run() }
     }
 
     private static func status(
-        _ config: Result<Config, ConfigFile.Failure>, _ watcher: PermissionWatcher,
+        _ loaded: LoadedConfig, _ watcher: PermissionWatcher,
         _ tracker: WindowTracker, _ tiler: Tiler, _ shortcuts: Shortcuts
     ) -> String {
         watcher.check()
         var problems = shortcuts.problems.map { "Shortcut \($0)" }
-        for case .open(let app, _) in ((try? config.get())?.shortcuts ?? []).map(\.action) where AppLauncher.find(app) == nil {
+        for case .open(let app, _) in loaded.config.shortcuts.map(\.action) where AppLauncher.find(app) == nil {
             problems.append("The app \"\(app)\" wasn't found")
         }
         if Shortcuts.isSecureInputOn {
             problems.append("An app has secure input on, for example for a password. Shortcuts may not work until it is off")
         }
         return Status(
-            permission: watcher.permission, config: config, problems: problems, windows: tracker.table, tiling: tiler.state
+            permission: watcher.permission, config: loaded, problems: problems, windows: tracker.table, tiling: tiler.state
         ).text
     }
 }
