@@ -192,7 +192,7 @@ Windows on screen: 1
 - **Moving a window to another desktop:** if its app has only one window, it moves without switching desktops. If it has more, the screen switches along with the window, because macOS can't move just one of them otherwise.
 - **Left and right ctrl:** with `lctrl` in a shortcut, the same keys with right ctrl still reach your apps, but don't repeat while you hold them.
 - **Windows with a minimum size:** when there isn't room for all of them, they overlap.
-- **Tabs:** apps with macOS's own tabs, such as Finder and Terminal, haven't been tested enough. A tab may get a place of its own.
+- **Tabs:** all tabs of a window share one place. Tested in Finder and Safari, but not in Terminal and Ghostty, where a tab may get a place of its own.
 - **Several displays:** each display has its own layout, but this hasn't been tested yet.
 - **JetBrains editors:** pressing shift twice also opens Search Everywhere there. Set another key under `[cheatsheet]`, or `"none"`.
 - **Password fields:** while one is active, macOS may hold back shortcuts.
