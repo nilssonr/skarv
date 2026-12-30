@@ -1,0 +1,13 @@
+# Copy this file to ~/.config/skarv/skarv.toml.
+# Every setting is optional. The values here are the ones skarv uses without a config file.
+
+[layout]
+# Points between windows, and at the edges of the screen.
+gap = 4
+padding = 4
+
+# Windows of these apps are never arranged. Use the name of the app or its bundle identifier, and one
+# [[float]] for every app. System Settings always floats.
+#
+# [[float]]
+# app = "Calculator"

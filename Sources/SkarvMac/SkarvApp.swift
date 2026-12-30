@@ -16,7 +16,10 @@ public enum SkarvApp {
 
         let permissionWindow = PermissionWindow()
         let tracker = WindowTracker()
-        let tiler = Tiler(tracker: tracker)
+        let config = Result { () throws(ConfigFile.Failure) in try ConfigFile.standard.read() }
+        if case .failure(let failure) = config { log.error("Config: \(failure, privacy: .public)") }
+        // Without a usable file skarv still works, and `skarv status` says what is wrong.
+        let tiler = Tiler(tracker: tracker, config: (try? config.get()) ?? Config())
         tracker.onUpdate = { tiler.update() }
         let watcher = PermissionWatcher { permission in
             log.notice("Permission: \(String(describing: permission), privacy: .public)")
@@ -28,7 +31,7 @@ public enum SkarvApp {
 
         try CommandSocket.listen(at: folder.appending(path: "socket")) { words in
             do {
-                return Reply(succeeded: true, text: answer(try Command(words: words), watcher, tracker, tiler))
+                return Reply(succeeded: true, text: answer(try Command(words: words), config, watcher, tracker, tiler))
             } catch {
                 return Reply(succeeded: false, text: "\(error)")
             }
@@ -42,12 +45,13 @@ public enum SkarvApp {
     }
 
     private static func answer(
-        _ command: Command, _ watcher: PermissionWatcher, _ tracker: WindowTracker, _ tiler: Tiler
+        _ command: Command, _ config: Result<Config, ConfigFile.Failure>, _ watcher: PermissionWatcher,
+        _ tracker: WindowTracker, _ tiler: Tiler
     ) -> String {
         switch command {
         case .status:
             watcher.check()
-            return Status(permission: watcher.permission, windows: tracker.table, tiling: tiler.state).text
+            return Status(permission: watcher.permission, config: config, windows: tracker.table, tiling: tiler.state).text
         }
     }
 }

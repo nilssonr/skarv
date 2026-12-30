@@ -12,11 +12,12 @@ final class Tiler {
 
     private(set) var state = State.arranging
     private let tracker: WindowTracker
-    private var layout = Layout()
+    private let config: Config
+    private var layout: Layout
     private var places: [WindowID: Rect] = [:]
     /// Where windows were before they got a place.
     private var originals: [WindowID: Rect] = [:]
-    private let floating = FloatingApps()
+    private let floating: FloatingApps
     private var bundles: [AppID: String] = [:]
     private var hiddenSince: [WindowID: Double] = [:]
     private var lastCheck = -Double.infinity
@@ -25,8 +26,11 @@ final class Tiler {
     private static let settleTime = 0.3
     private static let tabChangeTime = 0.05
 
-    init(tracker: WindowTracker) {
+    init(tracker: WindowTracker, config: Config) {
         self.tracker = tracker
+        self.config = config
+        floating = config.floating
+        layout = Layout(gap: config.gap, padding: config.padding)
     }
 
     func update() {
@@ -116,7 +120,7 @@ final class Tiler {
         guard new != state else { return }
         state = new
         SkarvApp.log.notice("Tiling: \(String(describing: new), privacy: .public)")
-        layout = Layout()
+        layout = Layout(gap: config.gap, padding: config.padding)
         places = [:]
         originals = [:]
         tracker.cancelPlaces()

@@ -12,6 +12,10 @@ do {
     switch words {
     case []:
         try SkarvApp.run()
+    case ["config", "check"]:
+        // Works without the app, for example before it is started for the first time.
+        _ = try ConfigFile.standard.read()
+        print("The config file is correct")
     case ["--version"]:
         print(skarvVersion)
     default:
@@ -21,6 +25,8 @@ do {
         print(reply.text)
     }
 } catch let error as Command.Unknown {
+    fail(error.description)
+} catch let error as ConfigFile.Failure {
     fail(error.description)
 } catch {
     fail(error.localizedDescription)

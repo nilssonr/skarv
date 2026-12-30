@@ -6,7 +6,7 @@ public enum Command: String, CaseIterable, Sendable {
         public let words: [String]
 
         public var description: String {
-            let valid = Command.allCases.map(\.rawValue).joined(separator: ", ")
+            let valid = (Command.allCases.map(\.rawValue) + ["config check"]).joined(separator: ", ")
             return "unknown command \"\(words.joined(separator: " "))\". Valid commands: \(valid)"
         }
     }

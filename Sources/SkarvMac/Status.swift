@@ -4,6 +4,7 @@ import SkarvCore
 /// The text of `skarv status`.
 struct Status {
     var permission: Permission
+    var config: Result<Config, ConfigFile.Failure>
     var windows = WindowTable()
     var tiling = Tiler.State.arranging
     var macOS = ProcessInfo.processInfo.operatingSystemVersionString
@@ -13,6 +14,7 @@ struct Status {
             "skarv \(skarvVersion) is running",
             "macOS: \(macOS)",
             "Permission: \(permissionText)",
+            "Config: \(configText)",
         ]
         guard permission == .full else { return lines.joined(separator: "\n") }
 
@@ -30,6 +32,13 @@ struct Status {
             }
         }
         return lines.joined(separator: "\n")
+    }
+
+    private var configText: String {
+        switch config {
+        case .success: "in use"
+        case .failure(let failure): "using the default settings, because \(failure)"
+        }
     }
 
     private var permissionText: String {
