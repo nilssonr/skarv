@@ -237,6 +237,17 @@ final class Tiler {
         return tracker.table.controlledOnScreen.first { $0.app == app }?.id
     }
 
+    /// The window that gets the border. Nil while skarv is paused, during a desktop switch, and for a full screen window.
+    var focusedOnDesktop: WindowID? {
+        guard state == .arranging, !drag.isActive, ProcessInfo.processInfo.systemUptime - lastSwitch >= Self.settleTime,
+            let window = focused, let displays = PrivateMacOS.displaySpaces(),
+            // Otherwise a switch has just begun.
+            Set(displays.map(\.current.id)) == self.showing
+        else { return nil }
+        let showing = Set(displays.filter(\.current.isDesktop).map(\.current.id))
+        return PrivateMacOS.spaces(of: window).isDisjoint(with: showing) ? nil : window
+    }
+
     func focus(_ direction: Direction) {
         guard let target = neighbor(direction)?.target else { return }
         tracker.focus(target)

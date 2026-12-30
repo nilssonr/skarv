@@ -39,7 +39,7 @@ struct ConfigTests {
     }
 
     @Test(arguments: [
-        ("[layuot]", 1, "unknown setting \"layuot\" in the file. Expected layout, drop, shortcuts, float or minimum"),
+        ("[layuot]", 1, "unknown setting \"layuot\" in the file. Expected layout, border, drop, shortcuts, float or minimum"),
         ("[layout]\ngaps = 4", 2, "unknown setting \"gaps\" in [layout]. Expected gap or padding"),
         ("[layout]\ngap = \"4\"", 2, "\"gap\" must be a number from 0 to 200"),
         ("[layout]\n\ngap = -1", 3, "\"gap\" must be a number from 0 to 200"),
@@ -72,6 +72,13 @@ struct ConfigTests {
         #expect(color == Color("#ff8000"))
         #expect((color.red, color.green, color.blue) == (1, 128.0 / 255, 0))
         for text in ["", "#", "ff8000", "#ff800", "#ff80000", "#gg0000", "#+f8000", "# f8000"] { #expect(Color(text) == nil) }
+    }
+
+    @Test func readsTheBorder() throws {
+        let border = try Config(toml: "[border]\nwidth = 0\nradius = 10\ncolor = \"#ffffff\"").border
+        #expect((border.width, border.radius) == (0, 10))
+        #expect(border.color == Color("#ffffff"))
+        #expect(throws: ConfigError(line: 2, "\"width\" must be a number from 0 to 20")) { try Config(toml: "[border]\nwidth = 21") }
     }
 
     @Test func minimumSizesCanBeAddedAndChanged() throws {

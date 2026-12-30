@@ -20,6 +20,8 @@ final class WindowDrag {
     private static let timeout = Duration.seconds(2)
 
     var isActive: Bool { current != nil }
+    /// Called just before the screen begins to switch.
+    var onStart: () -> Void = {}
 
     init(file: URL) {
         self.file = file
@@ -41,6 +43,7 @@ final class WindowDrag {
         }
         current = drag
         defer { end() }
+        onStart()
         PrivateMacOS.startDrag(of: window)
         // Without the shortcut, the keys would go to the app in front.
         guard shortcut.isEnabled || PrivateMacOS.DesktopShortcut.set(shortcut.id, enabled: true) else {

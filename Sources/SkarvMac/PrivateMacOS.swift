@@ -2,6 +2,7 @@ import ApplicationServices
 import CPrivateMacOS
 import Foundation
 import SkarvCore
+import Synchronization
 
 /// A call to the Accessibility API that didn't succeed.
 struct AccessibilityError: Error, Equatable {
@@ -51,6 +52,41 @@ enum PrivateMacOS {
         var (point, pointInWindow, window, owner) = (point, CGPoint.zero, CGWindowID(), Int32())
         let error = CGSFindWindowAndOwner(CGSMainConnectionID(), 0, 1, 0, &point, &pointInWindow, &window, &owner)
         return error == .success && window != 0 ? window : nil
+    }
+
+    /// Nil if the window is gone.
+    static func frame(of window: WindowID) -> CGRect? {
+        var frame = CGRect.zero
+        return CGSGetWindowBounds(CGSMainConnectionID(), window, &frame) == .success ? frame : nil
+    }
+
+    enum WindowChange {
+        /// It moved or was resized. This also comes during the movement.
+        case frame
+        case order
+    }
+
+    private static let windowChanged = Mutex<(@Sendable (WindowChange, WindowID) -> Void)?>(nil)
+
+    /// Only for the windows given to `watch`. Gives true if macOS refused.
+    static func onWindowChange(_ handler: @escaping @Sendable (WindowChange, WindowID) -> Void) -> Bool {
+        windowChanged.withLock { $0 = handler }
+        let errors = [806, 807, 808].map { event in
+            CGSRegisterConnectionNotifyProc(
+                CGSMainConnectionID(),
+                { event, data, length, _, _ in
+                    guard let data, length >= MemoryLayout<WindowID>.size else { return }
+                    let handler = PrivateMacOS.windowChanged.withLock { $0 }
+                    handler?(event == 808 ? .order : .frame, data.loadUnaligned(as: WindowID.self))
+                }, event, nil)
+        }
+        return errors.contains { $0 != .success }
+    }
+
+    static func watch(_ windows: Set<WindowID>) {
+        let windows = Array(windows)
+        let error = CGSRequestNotificationsForWindows(CGSMainConnectionID(), windows, Int32(windows.count))
+        if error != .success { SkarvApp.log.error("macOS doesn't tell about changes of windows: error \(error.rawValue)") }
     }
 
     static func startDrag(of window: WindowID) { CoreDockSendDragWindowMessage(1, window) }

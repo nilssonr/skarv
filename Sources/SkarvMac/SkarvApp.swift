@@ -20,7 +20,15 @@ public enum SkarvApp {
         let config = ConfigWatcher(.standard)
         let drag = WindowDrag(file: folder.appending(path: "drag.json"))
         let tiler = Tiler(tracker: tracker, config: config.loaded.config, drag: drag)
-        tracker.onUpdate = { tiler.update() }
+        let border = FocusBorder(
+            config.loaded.config.border, focused: { tiler.focusedOnDesktop }, refresh: { tracker.compareNow() })
+        tracker.onUpdate = {
+            tiler.update()
+            border.watch(Set(tracker.table.listed.values.filter(\.isOnScreen).map(\.id)))
+        }
+        border.start()
+        // It would slide away with the old desktop, while the window stays on screen.
+        drag.onStart = { border.update() }
         let preview = DropPreview()
         tiler.onPreview = { preview.show($0, color: $1) }
         let mouse = Mouse(movable: tiler.movable) { tiler.handle($0) }
@@ -45,6 +53,7 @@ public enum SkarvApp {
         shortcuts.start()
         config.onChange = {
             tiler.use($0.config)
+            border.use($0.config.border)
             shortcuts.use($0.config.shortcuts)
         }
         config.start()
@@ -57,6 +66,7 @@ public enum SkarvApp {
             } else {
                 mouse.stop()
                 tracker.stop()
+                border.update()
             }
         }
         if watcher.permission == .none { Permission.request() }
