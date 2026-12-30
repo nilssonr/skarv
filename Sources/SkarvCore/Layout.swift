@@ -24,6 +24,10 @@ public struct Layout: Sendable {
     private(set) var trees: [Place: LayoutTree] = [:]
     /// The windows of the last update, and those on other desktops as they were when they last showed.
     private var last: [ListedWindow] = []
+    /// Windows that fill their desktop for now. Their place in the tree stays.
+    private var zoomed: Set<WindowID> = []
+    /// The trees as they were just before a window left that still exists, for example to go full screen.
+    private var before: [WindowID: (place: Place, tree: LayoutTree)] = [:]
 
     struct Place: Hashable {
         var screen: ScreenID
@@ -38,6 +42,29 @@ public struct Layout: Sendable {
     /// All windows that have a place, also on desktops that aren't showing.
     public var windows: Set<WindowID> {
         Set(trees.values.flatMap(\.windows))
+    }
+
+    /// Also has windows that may come back to their old place.
+    public var known: Set<WindowID> { windows.union(before.keys) }
+
+    public func isZoomed(_ window: WindowID) -> Bool { zoomed.contains(window) }
+
+    public mutating func toggleZoom(_ window: WindowID) {
+        guard windows.contains(window) else { return }
+        if zoomed.remove(window) == nil { zoomed.insert(window) }
+    }
+
+    /// The frames of the zoomed windows that are showing.
+    public func zoomedFrames(screens: [Screen]) -> [WindowID: Rect] {
+        var frames: [WindowID: Rect] = [:]
+        for window in zoomed { frames[window] = showing(window, screens)?.area }
+        return frames
+    }
+
+    /// Keeps the old places of windows that left, when another tab of a window is selected.
+    public mutating func tabChanged(from old: WindowID, to new: WindowID) {
+        if let own = before.removeValue(forKey: old) { before[new] = own }
+        for window in before.keys { before[window]!.tree.replace(old, with: new) }
     }
 
     public func hasWindows(on desktop: SpaceID) -> Bool {
@@ -112,12 +139,16 @@ public struct Layout: Sendable {
             }
             guard let arrived else { continue }
             for place in showing { trees[place]?.replace(old.id, with: arrived.id) }
+            if zoomed.remove(old.id) != nil { zoomed.insert(arrived.id) }
+            tabChanged(from: old.id, to: arrived.id)
         }
 
+        before = before.filter { spaces[$0.key] != nil }
         for (place, tree) in trees {
             for window in tree.windows {
                 let isOnDesktop = spaces[window].map { $0.isEmpty || $0.contains(place.desktop) } ?? false
                 if !isOnDesktop || (showing.contains(place) && !present.contains(window)) {
+                    before[window] = isOnDesktop ? (place, trees[place]!) : nil
                     trees[place]!.remove(window)
                 }
             }
@@ -144,7 +175,16 @@ public struct Layout: Sendable {
             guard let place = place(of: screen) else { continue }
             let area = screen.area.inset(by: padding)
             var tree = trees[place] ?? LayoutTree()
-            let arrived = arrivedByPlace[place] ?? []
+            var arrived = arrivedByPlace[place] ?? []
+            // A window gets its old place back if the others haven't changed since it left.
+            arrived.removeAll { id in
+                guard let old = before.removeValue(forKey: id), old.place == place else { return false }
+                var others = old.tree
+                others.remove(id)
+                guard others == tree else { return false }
+                tree = old.tree
+                return true
+            }
             // The frontmost of the windows that were there already is the one that had focus.
             if var neighbor = windows.first(where: { tree.windows.contains($0.id) })?.id {
                 for id in arrived {
@@ -158,6 +198,7 @@ public struct Layout: Sendable {
             frames.merge(tree.frames(in: area, gap: gap)) { first, _ in first }
         }
         trees = trees.filter { !$0.value.windows.isEmpty }
+        zoomed.formIntersection(self.windows)
         return frames
     }
 }

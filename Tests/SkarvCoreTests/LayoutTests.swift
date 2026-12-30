@@ -65,6 +65,74 @@ struct LayoutTests {
         #expect(layout.trees[one]?.windows == [1, 5, 6, 2, 3, 4])
     }
 
+    /// 1 on the left and 2 above 3 on the right, with an edge that was moved.
+    private mutating func threeWindows() -> [WindowID: Rect] {
+        _ = update(screens: [left], windows: [window(1)])
+        _ = update(screens: [left], windows: [window(2), window(1)])
+        _ = update(screens: [left], windows: [window(3), window(2), window(1)])
+        layout.resize(2, .south, by: 100, minimums: [:], screens: [left])
+        layout.resize(2, .west, by: 100, minimums: [:], screens: [left])
+        return update(screens: [left], windows: [window(1), window(2), window(3)])
+    }
+
+    @Test(arguments: [[], [10]] as [Set<SpaceID>])
+    mutating func aWindowThatComesBackGetsItsOldPlace(desktops: Set<SpaceID>) {
+        let before = threeWindows()
+        // Full screen has no desktop, and a floating or minimized window is still on its own.
+        let without = update(screens: [left], windows: [window(1), window(3)], spaces: [2: desktops])
+        #expect(without.count == 2 && without != before)
+        #expect(layout.known == [1, 2, 3])
+        #expect(update(screens: [left], windows: [window(2), window(1), window(3)]) == before)
+    }
+
+    @Test mutating func theOldPlaceIsForgottenIfTheOthersChanged() {
+        _ = threeWindows()
+        _ = update(screens: [left], windows: [window(1), window(3)], spaces: [2: [10]])
+        layout.resize(1, .east, by: 100, minimums: [:], screens: [left])
+        let changed = update(screens: [left], windows: [window(1), window(3)], spaces: [2: [10]])
+        let frames = update(screens: [left], windows: [window(2), window(1), window(3)])
+        #expect(frames[3] == changed[3])
+        #expect(layout.trees[one]?.windows == [1, 2, 3])
+    }
+
+    @Test mutating func theOldPlaceIsKeptWhenAnotherWindowChangesTabs() {
+        let left = left
+        _ = update(screens: [left], windows: [window(1, x: 10), window(2, x: 900)])
+        _ = update(screens: [left], windows: [window(2, x: 900)], spaces: [1: [10]])
+        // 3 is another tab of 2.
+        _ = update(screens: [left], windows: [window(3, x: 900)], spaces: [1: [10]])
+        _ = update(screens: [left], windows: [window(1, x: 10), window(3, x: 900)])
+        #expect(layout.trees[one]?.windows == [1, 3])
+    }
+
+    @Test mutating func aClosedWindowIsNotRemembered() {
+        _ = threeWindows()
+        _ = update(screens: [left], windows: [window(1), window(3)])
+        #expect(layout.known == [1, 3])
+    }
+
+    @Test mutating func aZoomedWindowFillsTheDesktopAndKeepsItsPlace() {
+        let before = threeWindows()
+        layout.toggleZoom(2)
+        #expect(layout.zoomedFrames(screens: [left]) == [2: Rect(x: 4, y: 40, width: 1792, height: 1125)])
+        #expect(update(screens: [left], windows: [window(1), window(2), window(3)]) == before)
+        // Not while another desktop shows.
+        #expect(layout.zoomedFrames(screens: [showing(11)]).isEmpty)
+        layout.toggleZoom(2)
+        #expect(layout.zoomedFrames(screens: [left]).isEmpty)
+    }
+
+    @Test mutating func zoomFollowsTabsAndEndsWithTheWindow() {
+        _ = update(screens: [left], windows: [window(1, x: 10), window(2, x: 900)])
+        layout.toggleZoom(1)
+        _ = update(screens: [left], windows: [window(3, x: 10), window(2, x: 900)])
+        #expect(layout.isZoomed(3) && !layout.isZoomed(1))
+        _ = update(screens: [left], windows: [window(2, x: 900)])
+        #expect(!layout.isZoomed(3))
+        layout.toggleZoom(99)
+        #expect(!layout.isZoomed(99))
+    }
+
     /// Every tab is a window of its own, and only the selected one is on screen.
     @Test mutating func anotherTabTakesThePlaceOfTheOneBefore() {
         _ = update(screens: [left], windows: [window(1, x: 10), window(2, x: 900)])

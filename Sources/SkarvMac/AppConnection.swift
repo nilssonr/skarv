@@ -22,6 +22,7 @@ final class AppConnection: Thread, @unchecked Sendable {
         var places: [WindowID: Rect] = [:]
         /// The window that should get focus. Only the last one matters.
         var focus: (window: WindowID, asked: ContinuousClock.Instant)?
+        var fullScreen: (window: WindowID, asked: ContinuousClock.Instant)?
         var maybeClosed: WindowID?
         var runLoop: CFRunLoop?
         var isStopped = false
@@ -43,6 +44,9 @@ final class AppConnection: Thread, @unchecked Sendable {
     private var observer: AXObserver?
     private var source: CFRunLoopSource!
     private var mustTryAgain = false
+    /// How often a window that can't be moved yet was tried.
+    private var attempts: [WindowID: Int] = [:]
+    private static let maximumAttempts = 10
     /// Kept until the app accepts that it is turned on again.
     private var pausedUI: EnhancedUI?
 
@@ -70,6 +74,11 @@ final class AppConnection: Thread, @unchecked Sendable {
 
     func focus(_ window: WindowID) {
         shared.withLock { $0.focus = (window, .now) }
+        wake()
+    }
+
+    func toggleFullScreen(_ window: WindowID) {
+        shared.withLock { $0.fullScreen = (window, .now) }
         wake()
     }
 
@@ -122,6 +131,7 @@ final class AppConnection: Thread, @unchecked Sendable {
 
     private func work() {
         focusWindow()
+        changeFullScreen()
         handleRequest()
         placeWindows()
         checkIfClosed()
@@ -174,6 +184,32 @@ final class AppConnection: Thread, @unchecked Sendable {
         }
     }
 
+    private func changeFullScreen() {
+        guard let (id, asked) = shared.withLock({ $0.fullScreen.take() }) else { return }
+        guard ContinuousClock.now - asked < .milliseconds(500) else {
+            return SkarvApp.log.info("Window \(id) didn't change to or from full screen, because its app was busy")
+        }
+        if elements[id] == nil, case .success(let found) = readWindows() { elements[id] = found[id] }
+        guard var window = elements[id] else {
+            return SkarvApp.log.error("Window \(id) can't change to or from full screen: its app doesn't name it")
+        }
+        var value: CFTypeRef?
+        var error = AXUIElementCopyAttributeValue(window, "AXFullScreen" as CFString, &value)
+        // The element can be out of date, as in `setFrame`.
+        if error == .invalidUIElement, case .success(let found) = readWindows(), let new = found[id] {
+            elements[id] = new
+            window = new
+            error = AXUIElementCopyAttributeValue(window, "AXFullScreen" as CFString, &value)
+        }
+        if error == .success {
+            error = AXUIElementSetAttributeValue(
+                window, "AXFullScreen" as CFString, value as? Bool == true ? kCFBooleanFalse : kCFBooleanTrue)
+        }
+        if error != .success {
+            SkarvApp.log.error("Window \(id) can't change to or from full screen: Accessibility error \(error.rawValue)")
+        }
+    }
+
     private func placeWindows() {
         mustTryAgain = false
         let hasPlaces = shared.withLock { !$0.places.isEmpty }
@@ -184,10 +220,12 @@ final class AppConnection: Thread, @unchecked Sendable {
                 if paused.resume() { pausedUI = nil } else { mustTryAgain = true }
             }
         }
+        var postponed: Set<WindowID> = []
         // One at a time, so that a newer place that arrives in between is used right away.
-        while let (id, place) = shared.withLock({ $0.isStopped ? nil : $0.places.first }) {
+        while let (id, place) = shared.withLock({ $0.isStopped ? nil : $0.places.first { !postponed.contains($0.key) } }) {
             switch setFrame(place, of: id) {
             case .success(let chosen):
+                attempts[id] = nil
                 if let chosen { report(.refused(id, place: place, chosen: chosen)) }
             case .failure(let error) where error.code == .cannotComplete:
                 // The app is busy. The place stays, unless it is replaced or cancelled.
@@ -196,7 +234,14 @@ final class AppConnection: Thread, @unchecked Sendable {
             case .failure(let error) where error.code == .invalidUIElement:
                 elements[id] = nil
                 report(.lostControl(id))
+            case .failure(let error) where error.code == .attributeUnsupported && attempts[id, default: 0] < Self.maximumAttempts:
+                // An app that is still starting can show a window before it can be moved.
+                attempts[id, default: 0] += 1
+                postponed.insert(id)
+                mustTryAgain = true
+                continue
             case .failure(let error):
+                attempts[id] = nil
                 SkarvApp.log.error("Window \(id) can't be placed: Accessibility error \(error.code.rawValue)")
             }
             shared.withLock { if $0.places[id] == place { $0.places[id] = nil } }
@@ -224,6 +269,7 @@ final class AppConnection: Thread, @unchecked Sendable {
         guard let request = shared.withLock({ $0.request.take() }) else { return }
         observeNewWindows()
         elements = elements.filter { request.existing.contains($0.key) }
+        attempts = attempts.filter { request.existing.contains($0.key) }
 
         var missing = request.wanted.subtracting(elements.keys)
         var failure = ControlFailure.notNamedByApp

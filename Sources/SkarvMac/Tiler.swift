@@ -10,11 +10,25 @@ final class Tiler {
         case paused(because: String)
     }
 
+    private struct FloatChoice {
+        var isFloating: Bool
+        /// As it was when it last showed.
+        var window: ListedWindow
+        /// When it was first missed. That is nil while it shows or is minimized.
+        var hiddenAt: Double?
+        /// True until it is clear that no other tab took over.
+        var mayBeTab = true
+    }
+
     private(set) var state = State.arranging
     private let tracker: WindowTracker
     private let config: Config
     private var layout: Layout
     private var places: [WindowID: Rect] = [:]
+    /// The same, except that a zoomed window has the whole desktop.
+    private var targets: [WindowID: Rect] = [:]
+    /// Windows that the user took out of the layout, or put in although their app floats.
+    private var floatingByHand: [WindowID: FloatChoice] = [:]
     /// Where windows were before they got a place.
     private var originals: [WindowID: Rect] = [:]
     private let floating: FloatingApps
@@ -59,7 +73,7 @@ final class Tiler {
         bundles = bundles.filter { app, _ in table.listed.values.contains { $0.app == app } }
         let screens = Self.screens(displays)
         var spaces: [WindowID: Set<SpaceID>] = [:]
-        for window in table.listed.values where window.isOnScreen || layout.windows.contains(window.id) {
+        for window in table.listed.values where window.isOnScreen || layout.known.contains(window.id) {
             spaces[window.id] = PrivateMacOS.spaces(of: window.id)
         }
         guard isSettled(displays, onScreen: table.listed.values.filter(\.isOnScreen).map { spaces[$0.id]! }) else { return }
@@ -72,21 +86,24 @@ final class Tiler {
             failure == nil && (!spaces[window.id]!.isDisjoint(with: newDesktops) || replaced.contains { window.isAnotherTab(of: $0) })
         }
         if mustWait || isChangingTab(spaces) { return }
+        followTabs()
         let windows = table.controlledOnScreen.filter { table.controlled[$0.id]!.canBeTiled && !isFloating($0) }
         // A full screen window comes back to its desktop, so it hasn't moved to another one.
         let fullScreen = displays.reduce(into: Set<SpaceID>()) { $0.formUnion($1.fullScreen) }
         let desktops = spaces.mapValues { $0.subtracting(fullScreen) }
         let new = layout.update(screens: screens, windows: windows, spaces: desktops)
+        let newTargets = new.merging(layout.zoomedFrames(screens: screens)) { _, zoomed in zoomed }
         followFocus(showing: Set(screens.compactMap(\.desktop)))
         // A window can turn out to be a dialog after it got a place, also when its desktop no longer shows. It
         // goes back to where it was.
         let released = originals.filter { id, _ in new[id] == nil && table.controlled[id]?.canBeTiled == false }
-        guard new != places || !released.isEmpty else { return }
+        guard new != places || newTargets != targets || !released.isEmpty else { return }
         for window in windows where places[window.id] == nil && originals[window.id] == nil { originals[window.id] = window.frame }
         originals = originals.filter { table.listed[$0.key] != nil && released[$0.key] == nil }
         // Also puts back windows that were moved by hand since the last change.
-        let wrong = new.filter { id, place in places[id] != place || table.listed[id]?.frame.isClose(to: place) != true }
+        let wrong = newTargets.filter { id, place in targets[id] != place || table.listed[id]?.frame.isClose(to: place) != true }
         places = new
+        targets = newTargets
         tracker.place(wrong.merging(released) { place, _ in place })
     }
 
@@ -160,7 +177,7 @@ final class Tiler {
     }
 
     func warp(_ direction: Direction) {
-        guard let (window, target) = neighbor(direction), let displays = PrivateMacOS.displaySpaces(),
+        guard let (window, target) = neighbor(direction), !layout.isZoomed(window), let displays = PrivateMacOS.displaySpaces(),
             layout.warp(window, direction, to: target, screens: Self.screens(displays))
         else { return }
         update()
@@ -168,7 +185,8 @@ final class Tiler {
 
     func resize(_ direction: Direction, by points: Double) {
         tracker.compareNow()
-        guard state == .arranging, let window = focused, places[window] != nil, let displays = PrivateMacOS.displaySpaces()
+        guard state == .arranging, let window = focused, places[window] != nil, !layout.isZoomed(window),
+            let displays = PrivateMacOS.displaySpaces()
         else { return }
         startResize()
         layout.resize(window, direction, by: points, minimums: minimums, screens: Self.screens(displays))
@@ -183,6 +201,62 @@ final class Tiler {
         layout.balance(desktops: PrivateMacOS.spaces(of: window), minimums: minimums, screens: Self.screens(displays))
         update()
         resized = places
+    }
+
+    func toggle(_ toggle: Action.Toggle) {
+        tracker.compareNow()
+        guard state == .arranging, let window = focused, let listed = tracker.table.listed[window] else { return }
+        switch toggle {
+        case .float:
+            // Dialogs and windows with a fixed size always float.
+            guard tracker.table.controlled[window]?.canBeTiled == true else { return }
+            floatingByHand[window] = FloatChoice(isFloating: !isFloating(listed), window: listed)
+            update()
+        case .zoom:
+            layout.toggleZoom(window)
+            update()
+        case .fullscreen:
+            tracker.toggleFullScreen(window)
+        }
+    }
+
+    /// Another tab of a window is a new window to macOS, and floats if the one before did. The choice moves along,
+    /// so that a hidden tab doesn't keep an old one.
+    private func followTabs() {
+        let table = tracker.table
+        let listedAt = tracker.listedAt
+        let choices = floatingByHand
+        for (id, choice) in choices {
+            let now = table.listed[id]
+            if let now, now.isOnScreen {
+                floatingByHand[id]!.window = now
+                floatingByHand[id]!.hiddenAt = nil
+                floatingByHand[id]!.mayBeTab = true
+                continue
+            }
+            // A minimized window isn't a hidden tab. It is still on a desktop.
+            guard now == nil || (choice.mayBeTab && PrivateMacOS.spaces(of: id).isEmpty) else { continue }
+            func isNextTab(_ window: ListedWindow) -> Bool {
+                // A window that showed before with a choice of its own isn't a tab that was selected now.
+                if let other = choices[window.id], other.hiddenAt == nil { return false }
+                return places[window.id] == nil && window.isAnotherTab(of: choice.window)
+            }
+            if choice.mayBeTab, let tab = table.controlledOnScreen.first(where: isNextTab) {
+                floatingByHand[tab.id] = FloatChoice(isFloating: choice.isFloating, window: tab)
+                floatingByHand[id] = nil
+                layout.tabChanged(from: id, to: tab.id)
+                continue
+            }
+            // The next tab can show a moment later, and its app may have to answer first.
+            let hiddenAt = choice.hiddenAt ?? listedAt
+            floatingByHand[id]!.hiddenAt = hiddenAt
+            let mustWait = listedAt - hiddenAt < Self.tabChangeTime
+                || table.uncontrolled.contains { $0.failure == nil && isNextTab($0.window) }
+            if mustWait { continue }
+            // An app can keep a closed window. A window that opens in its place much later isn't a tab of it.
+            floatingByHand[id]!.mayBeTab = false
+            if now == nil { floatingByHand[id] = nil }
+        }
     }
 
     private func startResize() {
@@ -204,7 +278,7 @@ final class Tiler {
         if extra.height > 30 { minimum.height = chosen.height }
         minimums[window] = minimum
         // A newer place is on its way, and gets its own answer.
-        guard places[window] == place, let displays = PrivateMacOS.displaySpaces() else { return }
+        guard targets[window] == place, !layout.isZoomed(window), let displays = PrivateMacOS.displaySpaces() else { return }
         // Other windows never take space below a minimum, so a window can get that again after a neighbor took some.
         let isFirstTime = grown.insert(window).inserted
         let size = Size(
@@ -228,6 +302,7 @@ final class Tiler {
     }
 
     private func isFloating(_ window: ListedWindow) -> Bool {
+        if let choice = floatingByHand[window.id] { return choice.isFloating }
         // An app that macOS doesn't know yet is looked up again next time. Some programs have no identifier.
         if bundles[window.app] == nil, let app = NSRunningApplication(processIdentifier: window.app) {
             bundles[window.app] = app.bundleIdentifier ?? (app.isFinishedLaunching ? "" : nil)
@@ -259,6 +334,7 @@ final class Tiler {
         SkarvApp.log.notice("Tiling: \(String(describing: new), privacy: .public)")
         layout = Layout(gap: config.gap, padding: config.padding)
         places = [:]
+        targets = [:]
         originals = [:]
         resized = [:]
         tracker.cancelPlaces()

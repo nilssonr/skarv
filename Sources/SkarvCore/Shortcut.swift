@@ -102,6 +102,17 @@ public enum Action: Equatable, Sendable {
     case resize(Direction, by: Double)
     /// Gives all windows on the desktop the same space.
     case balance
+    /// The second time puts the window back.
+    case toggle(Toggle)
+
+    public enum Toggle: String, Sendable {
+        /// Out of the layout.
+        case float
+        /// As large as the desktop allows.
+        case zoom
+        /// The full screen of macOS, on a desktop of its own.
+        case fullscreen
+    }
 
     /// True if holding the shortcut does it again and again.
     public var repeats: Bool {
@@ -115,6 +126,10 @@ public enum Action: Equatable, Sendable {
             self = .balance
             return
         }
+        if words.count == 2, words[0] == "toggle", let toggle = Toggle(rawValue: String(words[1])) {
+            self = .toggle(toggle)
+            return
+        }
         guard words.count >= 2, let direction = Direction(rawValue: String(words[1])) else { return nil }
         switch (words[0], words.count) {
         case ("focus", 2): self = .focus(direction)
@@ -126,7 +141,7 @@ public enum Action: Equatable, Sendable {
         }
     }
 
-    static let examples = "\"focus west\", \"warp west\", \"resize west 50\" (or south, north, east), \"balance\" or { open = \"Terminal\" }"
+    static let examples = "\"focus west\", \"warp west\", \"resize west 50\" (or south, north, east), \"balance\", \"toggle float\" (or zoom, fullscreen) or { open = \"Terminal\" }"
 }
 
 /// One line under `[shortcuts]`.
