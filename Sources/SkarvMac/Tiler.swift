@@ -57,7 +57,10 @@ final class Tiler {
     private static let settleTime = 0.3
     private static let tabChangeTime = 0.05
 
-    init(tracker: WindowTracker, config: Config) {
+    private let drag: WindowDrag
+
+    init(tracker: WindowTracker, config: Config, drag: WindowDrag) {
+        self.drag = drag
         self.tracker = tracker
         self.config = config
         layout = Layout(gap: config.gap, padding: config.padding)
@@ -80,7 +83,8 @@ final class Tiler {
 
     func update() {
         if ProcessInfo.processInfo.systemUptime - lastCheck >= 2 { checkForOthers() }
-        guard state == .arranging else { return }
+        // While a window is dragged to another desktop it is on both.
+        guard state == .arranging, !drag.isActive else { return }
         guard let displays = PrivateMacOS.displaySpaces() else {
             SkarvApp.log.error("macOS didn't tell which desktops are showing")
             return
@@ -283,10 +287,13 @@ final class Tiler {
         let showing = Set(displays.map(\.current.id))
         // These are minimized or hidden, or the app closed them and kept them. Only the app knows.
         let unclear = others.filter { !$0.isOnScreen && !PrivateMacOS.spaces(of: $0.id).isDisjoint(with: showing) }
-        guard others.count == unclear.count else { return done(severalWindows(window)) }
-        if let named {
-            guard named.isDisjoint(with: unclear.map(\.id)) else { return done(severalWindows(window)) }
-        } else if !unclear.isEmpty {
+        let isAlone = others.count == unclear.count && named?.isDisjoint(with: unclear.map(\.id)) != false
+        guard isAlone else {
+            // macOS numbers the desktops of all displays in a row.
+            let numbers = displays.flatMap(\.desktops)
+            return dragWindow(window, to: target, number: numbers.firstIndex(of: target)! + 1, done: done)
+        }
+        if named == nil, !unclear.isEmpty {
             return askBeforeMove(of: window, toDesktop: number, done: done)
         }
         done(moveApp(of: window, to: target))
@@ -325,8 +332,17 @@ final class Tiler {
         self.move(toDesktop: move.desktop, named: windows, done: move.done)
     }
 
-    private func severalWindows(_ window: ListedWindow) -> String {
-        "\(window.appName) has several windows, and skarv can't move only one of them yet"
+    /// Takes only this window along, and shows the other desktop.
+    private func dragWindow(_ window: ListedWindow, to target: SpaceID, number: Int, done: @escaping (String?) -> Void) {
+        Task {
+            let problem = await drag.move(window.id, to: target, number: number)
+            if problem == nil {
+                SkarvApp.log.debug("Dragged window \(window.id) to space \(target)")
+                tracker.focus(window.id)
+            }
+            tracker.compareNow()
+            done(problem)
+        }
     }
 
     private func moveApp(of window: ListedWindow, to target: SpaceID) -> String? {

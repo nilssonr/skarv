@@ -19,3 +19,11 @@ CFArrayRef CGSCopySpacesForWindows(int connection, int kinds, CFArrayRef windowN
 
 // Moves all windows of an app to a space, and opens its new windows there. Space 0 ends that, and the windows stay.
 CGError CGSProcessAssignToSpace(int connection, pid_t app, uint64_t space);
+
+// Tells the Dock that a window is being dragged (1) or no longer (2). A dragged window comes along to another desktop.
+void CoreDockSendDragWindowMessage(int message, CGWindowID windowNumber);
+
+// The keyboard shortcuts of macOS itself. 118 to 133 are "Switch to Desktop 1" to 16.
+bool CGSIsSymbolicHotKeyEnabled(int shortcut);
+CGError CGSSetSymbolicHotKeyEnabled(int shortcut, bool enabled);
+CGError CGSGetSymbolicHotKeyValue(int shortcut, uint16_t *character, uint16_t *key, uint32_t *modifiers);

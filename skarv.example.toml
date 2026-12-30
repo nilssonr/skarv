@@ -24,8 +24,8 @@ padding = 4
 # "toggle float" takes a window out of the layout, "toggle zoom" makes it fill the desktop, and "toggle fullscreen" uses
 # the full screen of macOS. The same shortcut puts the window back.
 #
-# "move to desktop 2" sends the window to another desktop of the same display, and you stay where you are. For now
-# this only works for apps with one window.
+# "move to desktop 2" sends the window to another desktop of the same display, and you stay where you are. If the app
+# has more windows, the screen goes along with the window, because macOS can't move only one of them otherwise.
 #
 # [shortcuts]
 # "cmd+alt+return" = { open = "Terminal", new = true }

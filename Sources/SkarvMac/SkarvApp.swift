@@ -18,7 +18,8 @@ public enum SkarvApp {
         let tracker = WindowTracker()
         // Without a usable file skarv still works, and `skarv status` says what is wrong.
         let config = ConfigWatcher(.standard)
-        let tiler = Tiler(tracker: tracker, config: config.loaded.config)
+        let drag = WindowDrag(file: folder.appending(path: "drag.json"))
+        let tiler = Tiler(tracker: tracker, config: config.loaded.config, drag: drag)
         tracker.onUpdate = { tiler.update() }
         // Tells `done` the reason if the action can't be done.
         let perform = { (action: Action, done: @escaping (String?) -> Void) in
@@ -76,10 +77,18 @@ public enum SkarvApp {
         }
 
         // Opening skarv.app again brings back a permission window that was closed.
-        let delegate = AppDelegate { permissionWindow.update(for: watcher.permission) }
+        let delegate = AppDelegate(
+            onReopen: { permissionWindow.update(for: watcher.permission) }, onQuit: { drag.end() })
         app.delegate = delegate
+        let signals = [SIGTERM, SIGINT, SIGHUP].map { number in
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+            source.setEventHandler { MainActor.assumeIsolated { app.terminate(nil) } }
+            source.resume()
+            return source
+        }
 
-        withExtendedLifetime((lock, config, watcher, delegate)) { app.run() }
+        withExtendedLifetime((lock, config, watcher, delegate, signals)) { app.run() }
     }
 
     private static func status(
@@ -102,9 +111,15 @@ public enum SkarvApp {
 
 private final class AppDelegate: NSObject, NSApplicationDelegate {
     private let onReopen: () -> Void
+    private let onQuit: () -> Void
 
-    init(onReopen: @escaping () -> Void) {
+    init(onReopen: @escaping () -> Void, onQuit: @escaping () -> Void) {
         self.onReopen = onReopen
+        self.onQuit = onQuit
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        onQuit()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {

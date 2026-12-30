@@ -46,6 +46,50 @@ enum PrivateMacOS {
         return Set(spaces as? [SpaceID] ?? [])
     }
 
+    static func startDrag(of window: WindowID) { CoreDockSendDragWindowMessage(1, window) }
+
+    static func endDrag(of window: WindowID) { CoreDockSendDragWindowMessage(2, window) }
+
+    /// The shortcut of macOS that shows a desktop.
+    struct DesktopShortcut {
+        var id: Int32
+        var isEnabled: Bool
+        private var key: CGKeyCode
+        private var modifiers: CGEventFlags
+
+        init?(_ number: Int) {
+            guard (1...16).contains(number) else { return nil }
+            id = Int32(117 + number)
+            var (character, key, modifiers) = (UInt16(0), UInt16(0), UInt32(0))
+            guard CGSGetSymbolicHotKeyValue(id, &character, &key, &modifiers) == .success, key != .max else { return nil }
+            isEnabled = CGSIsSymbolicHotKeyEnabled(id)
+            self.key = key
+            self.modifiers = CGEventFlags(rawValue: UInt64(modifiers))
+        }
+
+        /// Gives false if macOS refused.
+        @discardableResult
+        static func set(_ id: Int32, enabled: Bool) -> Bool {
+            let error = CGSSetSymbolicHotKeyEnabled(id, enabled)
+            if error != .success {
+                SkarvApp.log.error("macOS shortcut \(id) can't be turned \(enabled ? "on" : "off", privacy: .public): error \(error.rawValue)")
+            }
+            return error == .success
+        }
+
+        func press() -> Bool {
+            let source = CGEventSource(stateID: .hidSystemState)
+            guard let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true),
+                let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false)
+            else { return false }
+            for event in [down, up] {
+                event.flags = modifiers
+                event.post(tap: .cghidEventTap)
+            }
+            return true
+        }
+    }
+
     /// Moves all windows of an app to another desktop, without showing that desktop. Gives false if macOS refused.
     static func move(_ app: AppID, with window: WindowID, to desktop: SpaceID) -> Bool {
         let error = CGSProcessAssignToSpace(CGSMainConnectionID(), app, desktop)
