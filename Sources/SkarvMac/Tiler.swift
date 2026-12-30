@@ -59,6 +59,27 @@ final class Tiler {
 
     private let drag: WindowDrag
 
+    private struct MouseDrag {
+        var window: WindowID
+        var button: MouseButton
+        var start: Point
+        /// At the start.
+        var frame: Rect
+        var isTiled: Bool
+        var corner: Corner
+        /// What the app allows, as far as it is known.
+        var minimum: Size
+        var hasMoved = false
+    }
+
+    /// The window that is dragged with fn now.
+    private var mouse: MouseDrag?
+    /// A tiled window that was dropped and is on its way back to its place.
+    private var returning: (window: WindowID, until: Double)?
+    private static let returnTime = 0.5
+    /// For the thread that sees the clicks.
+    let movable = MovableWindows()
+
     init(tracker: WindowTracker, config: Config, drag: WindowDrag) {
         self.drag = drag
         self.tracker = tracker
@@ -84,7 +105,7 @@ final class Tiler {
     func update() {
         if ProcessInfo.processInfo.systemUptime - lastCheck >= 2 { checkForOthers() }
         // While a window is dragged to another desktop it is on both.
-        guard state == .arranging, !drag.isActive else { return }
+        guard state == .arranging, !drag.isActive, !isMouseMovingTile else { return }
         guard let displays = PrivateMacOS.displaySpaces() else {
             SkarvApp.log.error("macOS didn't tell which desktops are showing")
             return
@@ -96,6 +117,8 @@ final class Tiler {
         for window in table.listed.values where window.isOnScreen || layout.known.contains(window.id) {
             spaces[window.id] = PrivateMacOS.spaces(of: window.id)
         }
+        let onFullScreen = displays.reduce(into: Set<SpaceID>()) { $0.formUnion($1.fullScreen) }
+        movable.windows = Set(table.controlledOnScreen.map(\.id).filter { spaces[$0]!.isDisjoint(with: onFullScreen) })
         guard isSettled(displays, onScreen: table.listed.values.filter(\.isOnScreen).map { spaces[$0.id]! }) else { return }
 
         // Apps answer one by one. Wait for all of them on a new desktop, so that their windows arrive together.
@@ -109,8 +132,7 @@ final class Tiler {
         followTabs()
         let windows = table.controlledOnScreen.filter { table.controlled[$0.id]!.canBeTiled && !isFloating($0) }
         // A full screen window comes back to its desktop, so it hasn't moved to another one.
-        let fullScreen = displays.reduce(into: Set<SpaceID>()) { $0.formUnion($1.fullScreen) }
-        let desktops = spaces.mapValues { $0.subtracting(fullScreen) }
+        let desktops = spaces.mapValues { $0.subtracting(onFullScreen) }
         // Also has those of a tab that was just closed.
         let oldRefusals = refusals
         confirmRefusals()
@@ -220,6 +242,13 @@ final class Tiler {
         guard state == .arranging, let window = focused, places[window] != nil, !layout.isZoomed(window),
             let displays = PrivateMacOS.displaySpaces()
         else { return }
+        let current = prepareResize(of: window)
+        layout.resize(window, direction, by: points, current: current, screens: Self.screens(displays))
+        update()
+    }
+
+    /// Gives the minimums that belong to the places on screen, and looks up the new ones.
+    private func prepareResize(of window: WindowID) -> [WindowID: Size] {
         let now = ProcessInfo.processInfo.systemUptime
         // What the app allows can have changed, for example because a sidebar was hidden. It is asked again.
         if now - lastResize > Self.resizeTime {
@@ -229,8 +258,7 @@ final class Tiler {
         lastResize = now
         let current = layout.minimums
         layout.minimums = minimums(of: Array(tracker.table.listed.values))
-        layout.resize(window, direction, by: points, current: current, screens: Self.screens(displays))
-        update()
+        return current
     }
 
     func balance() {
@@ -255,6 +283,80 @@ final class Tiler {
         case .fullscreen:
             tracker.toggleFullScreen(window)
         }
+    }
+
+    // MARK: fn + drag
+
+    func handle(_ event: MouseFilter.Event) {
+        switch event {
+        case .began(let window, let button, let point): beginMouseDrag(of: window, button, at: point)
+        case .moved(let point): continueMouseDrag(to: point)
+        case .ended(let point):
+            continueMouseDrag(to: point)
+            endMouseDrag()
+        }
+    }
+
+    private func beginMouseDrag(of window: WindowID, _ button: MouseButton, at point: Point) {
+        returning = nil
+        tracker.compareNow()
+        guard state == .arranging, !drag.isActive, let listed = tracker.table.listed[window], listed.isOnScreen,
+            let traits = tracker.table.controlled[window]
+        else { return }
+        if button == .right, !traits.isResizable || layout.isZoomed(window) { return }
+        let smallest = Size(width: 100, height: 100)
+        mouse = MouseDrag(
+            window: window, button: button, start: point, frame: listed.frame, isTiled: places[window] != nil,
+            corner: Corner(of: listed.frame, nearestTo: point), minimum: smallest.union(minimums(of: [listed])[window] ?? smallest))
+    }
+
+    private func continueMouseDrag(to point: Point) {
+        guard let mouse, point != mouse.start || mouse.hasMoved else { return }
+        self.mouse!.hasMoved = true
+        let change = Point(x: point.x - mouse.start.x, y: point.y - mouse.start.y)
+        switch mouse.button {
+        case .left:
+            var frame = mouse.frame
+            frame.x += change.x
+            frame.y += change.y
+            tracker.place([mouse.window: frame])
+        case .right where !mouse.isTiled:
+            tracker.place([mouse.window: mouse.frame.moving(mouse.corner, by: change, minimum: mouse.minimum)])
+        case .right:
+            guard places[mouse.window] != nil, let displays = PrivateMacOS.displaySpaces() else { return }
+            let current = prepareResize(of: mouse.window)
+            let corner = Point(
+                x: mouse.frame.edge(mouse.corner.horizontal) + change.x, y: mouse.frame.edge(mouse.corner.vertical) + change.y)
+            layout.moveCorner(mouse.corner, of: mouse.window, to: corner, current: current, screens: Self.screens(displays))
+            update()
+        }
+    }
+
+    private func endMouseDrag() {
+        guard let mouse else { return }
+        self.mouse = nil
+        guard mouse.button == .left, mouse.isTiled, mouse.hasMoved, let place = targets[mouse.window] else { return }
+        returning = (mouse.window, ProcessInfo.processInfo.systemUptime + Self.returnTime)
+        tracker.place([mouse.window: place])
+    }
+
+    /// The layout waits while a tiled window follows the pointer, and until it is back in its place. It would
+    /// otherwise pull the window away, or give it a place on another display that it was dragged across.
+    private var isMouseMovingTile: Bool {
+        let listed = tracker.table.listed
+        if let mouse {
+            if listed[mouse.window]?.isOnScreen == true { return mouse.isTiled && mouse.button == .left }
+            // It was closed.
+            self.mouse = nil
+        }
+        guard let back = returning else { return false }
+        if let window = listed[back.window], window.isOnScreen, let place = targets[back.window],
+            !window.frame.isClose(to: place), ProcessInfo.processInfo.systemUptime < back.until
+        {
+            return true
+        }
+        returning = nil
+        return false
     }
 
     /// Tells `done` once if the window was moved, or else the reason why not. An app may have to answer first.
@@ -414,6 +516,12 @@ final class Tiler {
 
     /// An app kept its window larger than it should be.
     private func refused(_ window: WindowID, place: Rect, chosen: Rect) {
+        if let mouse, mouse.window == window, !mouse.isTiled {
+            // The next step of the drag uses this, so that the opposite corner stays where it is.
+            if chosen.width - place.width > Self.smallestRefusal { self.mouse!.minimum.width = chosen.width }
+            if chosen.height - place.height > Self.smallestRefusal { self.mouse!.minimum.height = chosen.height }
+            return
+        }
         guard state == .arranging, chosen.width - place.width >= 1 || chosen.height - place.height >= 1 else { return }
         let now = ProcessInfo.processInfo.systemUptime
         // While the user resizes, windows are not new, and edges should stop right away.
@@ -509,6 +617,9 @@ final class Tiler {
         state = new
         SkarvApp.log.notice("Tiling: \(String(describing: new), privacy: .public)")
         layout = Layout(gap: config.gap, padding: config.padding)
+        mouse = nil
+        returning = nil
+        movable.windows = []
         places = [:]
         targets = [:]
         unconfirmed = [:]

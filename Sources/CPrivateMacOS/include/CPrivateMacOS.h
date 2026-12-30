@@ -20,6 +20,11 @@ CFArrayRef CGSCopySpacesForWindows(int connection, int kinds, CFArrayRef windowN
 // Moves all windows of an app to a space, and opens its new windows there. Space 0 ends that, and the windows stay.
 CGError CGSProcessAssignToSpace(int connection, pid_t app, uint64_t space);
 
+// Finds the front window at a point, also of other apps. The three numbers are always 0, 1 and 0.
+CGError CGSFindWindowAndOwner(
+    int connection, int zero, int one, int otherZero, const CGPoint *point, CGPoint *pointInWindow, CGWindowID *windowNumber,
+    int *owner);
+
 // Tells the Dock that a window is being dragged (1) or no longer (2). A dragged window comes along to another desktop.
 void CoreDockSendDragWindowMessage(int message, CGWindowID windowNumber);
 

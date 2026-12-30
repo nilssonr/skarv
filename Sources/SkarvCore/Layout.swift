@@ -106,6 +106,18 @@ public struct Layout: Sendable {
             current: SizeLimits(gap: gap, minimums: current ?? minimums))
     }
 
+    /// Moves the corner of a window that is showing to a point. The edges move that it shares with other windows.
+    public mutating func moveCorner(
+        _ corner: Corner, of window: WindowID, to point: Point, current: [WindowID: Size], screens: [Screen]
+    ) {
+        guard let (place, area) = showing(window, screens) else { return }
+        for (side, position) in [(corner.horizontal, point.x), (corner.vertical, point.y)] {
+            trees[place]!.moveEdge(
+                side, of: window, to: position, in: area, limits: SizeLimits(gap: gap, minimums: minimums),
+                current: SizeLimits(gap: gap, minimums: current))
+        }
+    }
+
     private func showing(_ window: WindowID, _ screens: [Screen]) -> (Place, area: Rect)? {
         for screen in screens {
             if let place = place(of: screen), trees[place]?.windows.contains(window) == true {

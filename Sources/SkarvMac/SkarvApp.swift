@@ -21,6 +21,7 @@ public enum SkarvApp {
         let drag = WindowDrag(file: folder.appending(path: "drag.json"))
         let tiler = Tiler(tracker: tracker, config: config.loaded.config, drag: drag)
         tracker.onUpdate = { tiler.update() }
+        let mouse = Mouse(movable: tiler.movable) { tiler.handle($0) }
         // Tells `done` the reason if the action can't be done.
         let perform = { (action: Action, done: @escaping (String?) -> Void) in
             switch action {
@@ -48,7 +49,13 @@ public enum SkarvApp {
         let watcher = PermissionWatcher { permission in
             log.notice("Permission: \(String(describing: permission), privacy: .public)")
             permissionWindow.update(for: permission)
-            if permission == .full { tracker.start() } else { tracker.stop() }
+            if permission == .full {
+                tracker.start()
+                mouse.start()
+            } else {
+                mouse.stop()
+                tracker.stop()
+            }
         }
         if watcher.permission == .none { Permission.request() }
         watcher.start()
@@ -57,7 +64,7 @@ public enum SkarvApp {
             do {
                 switch try Command(words: words) {
                 case .status:
-                    return Reply(succeeded: true, text: status(config.loaded, watcher, tracker, tiler, shortcuts))
+                    return Reply(succeeded: true, text: status(config.loaded, watcher, tracker, tiler, shortcuts, mouse))
                 case .perform(let action):
                     watcher.check()
                     guard watcher.permission == .full else {
@@ -93,12 +100,15 @@ public enum SkarvApp {
 
     private static func status(
         _ loaded: LoadedConfig, _ watcher: PermissionWatcher,
-        _ tracker: WindowTracker, _ tiler: Tiler, _ shortcuts: Shortcuts
+        _ tracker: WindowTracker, _ tiler: Tiler, _ shortcuts: Shortcuts, _ mouse: Mouse
     ) -> String {
         watcher.check()
         var problems = shortcuts.problems.map { "Shortcut \($0)" }
         for case .open(let app, _) in loaded.config.shortcuts.map(\.action) where AppLauncher.find(app) == nil {
             problems.append("The app \"\(app)\" wasn't found")
+        }
+        if mouse.hasFailed {
+            problems.append("fn + drag doesn't work, because macOS doesn't let skarv see mouse clicks")
         }
         if Shortcuts.isSecureInputOn {
             problems.append("An app has secure input on, for example for a password. Shortcuts may not work until it is off")
