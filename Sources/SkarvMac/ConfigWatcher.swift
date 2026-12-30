@@ -8,6 +8,16 @@ struct LoadedConfig {
     private(set) var failure: ConfigFile.Failure?
     private(set) var isFromFile = false
 
+    /// What the user must know. A missing file is no problem, because skarv also works without one.
+    var problem: String? {
+        switch failure {
+        case nil, .missing: nil
+        case let failure?: "\(failure). Correct it and save the file. Until then skarv uses \(source)."
+        }
+    }
+
+    var source: String { isFromFile ? "the settings from before" : "the default settings" }
+
     /// With a mistake in the file, the settings from before stay.
     mutating func take(_ result: Result<Config, ConfigFile.Failure>) {
         switch result {
@@ -81,7 +91,7 @@ final class ConfigWatcher {
     private func read() {
         loaded.take(Result { () throws(ConfigFile.Failure) in try file.read() })
         if let failure = loaded.failure {
-            SkarvApp.log.error("Config: \(failure, privacy: .public)")
+            SkarvApp.log.notice("Config: \(failure, privacy: .public)")
         } else {
             SkarvApp.log.notice("Config: read")
         }

@@ -151,6 +151,13 @@ extension TOML.Table {
 extension TOML.Entry {
     fileprivate func action(for shortcut: String) throws(ConfigError) -> Action {
         if case .string(let words) = value, let action = Action(words: words) { return action }
+        if case .string(let text) = value {
+            let words = text.split(separator: " ")
+            if words.count > 1, ["focus", "warp", "resize"].contains(words[0]), Direction(rawValue: String(words[1])) == nil {
+                throw ConfigError(
+                    line: line, "\"\(text)\" for \"\(shortcut)\": \"\(words[1])\" isn't a direction. Use west, south, north or east")
+            }
+        }
         guard case .table(let table) = value else {
             throw ConfigError(line: line, "\"\(shortcut)\" needs an action: \(Action.examples)")
         }

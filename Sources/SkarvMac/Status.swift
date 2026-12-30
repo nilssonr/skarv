@@ -37,8 +37,11 @@ struct Status {
     }
 
     private var configText: String {
-        guard let failure = config.failure else { return "in use, with \(config.config.shortcuts.count) shortcuts" }
-        return "using the \(config.isFromFile ? "settings from before the last change" : "default settings"), because \(failure)"
+        switch config.failure {
+        case nil: "in use, with \(config.config.shortcuts.count) shortcuts"
+        case .missing(let path): "using \(config.source), because \(ConfigFile.Failure.missing(path: path))"
+        case _?: "using \(config.source), because the file has a problem"
+        }
     }
 
     private var permissionText: String {

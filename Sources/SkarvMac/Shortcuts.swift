@@ -7,6 +7,8 @@ import SkarvCore
 final class Shortcuts {
     /// Shortcuts that don't work, with the reason.
     private(set) var problems: [String] = []
+    /// Called after the shortcuts were registered, also when the keyboard layout changed.
+    var onRegister: () -> Void = {}
     private var bindings: [Binding]
     private let perform: (Action) -> Void
     private var repeating: (id: UInt32, timer: Timer)?
@@ -80,7 +82,8 @@ final class Shortcuts {
             let shortcut = group[0].shortcut
             let names = group.map { "\"\($0.text)\"" }.joined(separator: " and ")
             guard let code = layout.code(for: shortcut.key, withCmd: shortcut.modifiers.contains(.cmd)) else {
-                problems.append("\(names): the keyboard layout has no such key")
+                problems.append(
+                    "The keyboard layout has no key for the shortcut \(names). Choose another key in the config. The other shortcuts work.")
                 continue
             }
             lastID += 1
@@ -90,12 +93,13 @@ final class Shortcuts {
                 code, shortcut.modifiers.carbonFlags, EventHotKeyID(signature: Self.signature, id: id),
                 GetEventDispatcherTarget(), 0, &reference)
             guard error == noErr, let reference else {
-                problems.append("\(names): macOS refused it (error \(error))")
+                problems.append(
+                    "macOS refused the shortcut \(names) (error \(error)). Choose other keys in the config. The other shortcuts work.")
                 continue
             }
             registered[id] = (reference, group)
         }
-        for problem in problems { SkarvApp.log.error("Shortcut \(problem, privacy: .public)") }
+        onRegister()
     }
 
     private static let signature: OSType = 0x736B_7276  // "skrv"

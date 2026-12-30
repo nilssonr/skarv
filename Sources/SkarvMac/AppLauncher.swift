@@ -25,16 +25,22 @@ enum AppLauncher {
         return name.hasSuffix(".app") ? String(name.dropLast(4)) : name
     }
 
-    static func open(_ app: String, new: Bool) {
+    /// Gives the reason if the app can't be opened.
+    static func open(_ app: String, new: Bool) async -> String? {
         guard let url = find(app) else {
-            SkarvApp.log.error("The app \"\(app, privacy: .public)\" wasn't found")
-            return
+            return notFound(app)
         }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.createsNewApplicationInstance = new
-        NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, error in
-            guard let error else { return }
-            SkarvApp.log.error("\"\(app, privacy: .public)\" can't be opened: \(error.localizedDescription, privacy: .public)")
+        do {
+            _ = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+            return nil
+        } catch {
+            return "\"\(app)\" can't be opened: \(error.localizedDescription)"
         }
+    }
+
+    static func notFound(_ app: String) -> String {
+        "The app \"\(app)\" wasn't found. Check its name in the config, or use its bundle identifier."
     }
 }
