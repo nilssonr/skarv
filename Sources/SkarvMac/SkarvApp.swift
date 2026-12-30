@@ -62,19 +62,19 @@ public enum SkarvApp {
             sheet.show(CheatSheet(config.shortcuts, appName: AppLauncher.name), key: config.sheetKey, on: screen)
             shortcuts.onEscape(closeSheet)
         }
-        let sheetKey = DoublePressMonitor(config.loaded.config.sheetKey) { if sheet.isOpen { closeSheet() } else { showSheet() } }
+        mouse.sheetKey = config.loaded.config.sheetKey
+        mouse.onDoublePress = { if sheet.isOpen { closeSheet() } else { showSheet() } }
         config.onChange = {
             tiler.use($0.config)
             border.use($0.config.border)
             shortcuts.use($0.config.shortcuts)
-            sheetKey.use($0.config.sheetKey)
+            mouse.sheetKey = $0.config.sheetKey
             if sheet.isOpen { showSheet() }
         }
         config.start()
         let watcher = PermissionWatcher { permission in
             log.notice("Permission: \(String(describing: permission), privacy: .public)")
             permissionWindow.update(for: permission)
-            sheetKey.allow(permission == .full)
             if permission == .full {
                 tracker.start()
                 mouse.start()
@@ -148,7 +148,7 @@ public enum SkarvApp {
             problems.append("The app \"\(app)\" wasn't found")
         }
         if mouse.hasFailed {
-            problems.append("fn + drag doesn't work, because macOS doesn't let skarv see mouse clicks")
+            problems.append("fn + drag and the cheat sheet don't work, because macOS doesn't let skarv see clicks and modifier keys")
         }
         if Shortcuts.isSecureInputOn {
             problems.append("An app has secure input on, for example for a password. Shortcuts may not work until it is off")

@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import SkarvCore
 
-/// Registers the shortcuts with macOS. skarv only hears about these, and never sees other keys.
+/// Registers the shortcuts with macOS. It only tells skarv about these, not about other keys.
 @MainActor
 final class Shortcuts {
     /// Shortcuts that don't work, with the reason.

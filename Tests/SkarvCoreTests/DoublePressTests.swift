@@ -3,37 +3,50 @@ import Testing
 @testable import SkarvCore
 
 struct DoublePressTests {
-    /// Each step is a time, the keys that are down, and how many keys and clicks there were so far.
-    private func opens(_ steps: [(Double, Set<SheetKey>, UInt64)]) -> [Bool] {
+    private typealias Step = (time: Double, held: Set<SheetKey>)
+    private let twice: [Step] = [(0, [.lshift]), (0.1, []), (0.2, [.lshift]), (0.3, [])]
+
+    /// Another key is pressed, or there is a click, just before step number `input`.
+    private func opens(_ steps: [Step], input: Int? = nil, fn: Bool = false) -> [Bool] {
         var press = DoublePress()
-        return steps.map { press.changed(.lshift, held: $0.1, at: $0.0, inputs: $0.2) }
+        return steps.enumerated().map { index, step in
+            if index == input { press.cancel() }
+            return press.changed(.lshift, held: step.held, others: fn, at: step.time)
+        }
     }
 
     @Test func countsWhenTheSecondPressEnds() {
-        #expect(opens([(0, [.lshift], 5), (0.1, [], 5), (0.2, [.lshift], 5), (0.3, [], 5)]) == [false, false, false, true])
+        #expect(opens(twice) == [false, false, false, true])
     }
 
     @Test func aThirdPressStartsOver() {
-        let steps = (0..<8).map { (Double($0) / 10, $0 % 2 == 0 ? [.lshift] : [], 0) as (Double, Set<SheetKey>, UInt64) }
-        #expect(opens(steps) == [false, false, false, true, false, false, false, true])
+        #expect(opens(twice + twice.map { ($0.time + 0.4, $0.held) }) == [false, false, false, true, false, false, false, true])
     }
 
     @Test(arguments: [1, 2, 3]) func anotherKeyOrClickCancels(before step: Int) {
-        let steps: [(Double, Set<SheetKey>)] = [(0, [.lshift]), (0.1, []), (0.2, [.lshift]), (0.3, [])]
-        #expect(!opens(steps.enumerated().map { ($1.0, $1.1, $0 < step ? 5 : 6) }).contains(true))
+        #expect(!opens(twice, input: step).contains(true))
+    }
+
+    @Test func waitsOnlyBetweenThePresses() {
+        var press = DoublePress()
+        let waits = twice.map { step in
+            _ = press.changed(.lshift, held: step.held, at: step.time)
+            return press.isWaiting
+        }
+        #expect(waits == [true, true, true, false])
     }
 
     @Test func slowPressesDontCount() {
-        #expect(!opens([(0, [.lshift], 0), (0.1, [], 0), (0.4, [.lshift], 0), (0.5, [], 0)]).contains(true))
-        #expect(!opens([(0, [.lshift], 0), (0.1, [], 0), (0.2, [.lshift], 0), (0.9, [], 0)]).contains(true))
+        #expect(!opens([(0, [.lshift]), (0.1, []), (0.4, [.lshift]), (0.5, [])]).contains(true))
+        #expect(!opens([(0, [.lshift]), (0.1, []), (0.2, [.lshift]), (0.9, [])]).contains(true))
     }
 
     @Test func otherModifiersCancel() {
-        #expect(!opens([(0, [.rshift], 0), (0.1, [], 0), (0.2, [.rshift], 0), (0.3, [], 0)]).contains(true))
-        #expect(!opens([(0, [.lshift], 0), (0.1, [], 0), (0.15, [.rshift], 0), (0.2, [], 0), (0.25, [.lshift], 0), (0.3, [], 0)]).contains(true))
-        #expect(!opens([(0, [.lcmd], 0), (0.1, [.lcmd, .lshift], 0), (0.15, [.lcmd], 0), (0.2, [.lcmd, .lshift], 0), (0.25, [.lshift], 0), (0.3, [], 0)]).contains(true))
-        var press = DoublePress()
-        let withFn = [([.lshift], 0.0), ([], 0.1), ([.lshift], 0.2), ([], 0.3)] as [(Set<SheetKey>, Double)]
-        #expect(!withFn.map { press.changed(.lshift, held: $0.0, others: true, at: $0.1, inputs: 0) }.contains(true))
+        #expect(!opens(twice.map { ($0.time, $0.held.isEmpty ? [] : [.rshift]) }).contains(true))
+        #expect(!opens([(0, [.lshift]), (0.1, []), (0.15, [.rshift]), (0.2, []), (0.25, [.lshift]), (0.3, [])]).contains(true))
+        #expect(
+            !opens([(0, [.lcmd]), (0.1, [.lcmd, .lshift]), (0.15, [.lcmd]), (0.2, [.lcmd, .lshift]), (0.25, [.lshift]), (0.3, [])])
+                .contains(true))
+        #expect(!opens(twice, fn: true).contains(true))
     }
 }
