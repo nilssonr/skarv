@@ -41,6 +41,8 @@ public enum SkarvApp {
                 Task { done(await AppLauncher.open(app, new: new)) }
                 return
             case .focus(let direction): tiler.focus(direction)
+            case .navigate(let direction):
+                if let app = tiler.focus(direction) { Tmux.enter(app, going: direction) }
             case .warp(let direction): tiler.warp(direction)
             case .resize(let direction, let points): tiler.resize(direction, by: points)
             case .balance: tiler.balance()

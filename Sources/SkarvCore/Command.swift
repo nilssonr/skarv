@@ -11,7 +11,7 @@ public enum Command: Equatable, Sendable {
         public var description: String {
             "unknown command \"\(words.joined(separator: " "))\". Valid commands: status, quit, config check, "
                 + "service install (or uninstall), "
-                + "balance, focus west, warp west, resize west 50 (or south, north, east), "
+                + "balance, focus west, navigate west, warp west, resize west 50 (or south, north, east), "
                 + "toggle float (or zoom, fullscreen) and move to desktop 2"
         }
     }

@@ -251,9 +251,11 @@ final class Tiler {
         return PrivateMacOS.spaces(of: window).isDisjoint(with: showing) ? nil : window
     }
 
-    func focus(_ direction: Direction) {
-        guard let target = neighbor(direction)?.target else { return }
+    /// Gives the app of the window that gets focus.
+    @discardableResult func focus(_ direction: Direction) -> AppID? {
+        guard let target = neighbor(direction)?.target else { return nil }
         tracker.focus(target)
+        return tracker.table.listed[target]?.app
     }
 
     func warp(_ direction: Direction) {

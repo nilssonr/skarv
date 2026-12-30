@@ -14,7 +14,7 @@ final class Shortcuts {
     private var repeating: (id: UInt32, timer: Timer)?
     /// Never used twice, because a press can still be on its way when the shortcuts change.
     private var lastID: UInt32 = 0
-    private var registered: [UInt32: (reference: EventHotKeyRef, bindings: [Binding])] = [:]
+    private var registered: [UInt32: (reference: EventHotKeyRef, code: UInt32, bindings: [Binding])] = [:]
     /// Without an action it is only kept until the key comes up.
     private var escape: (id: UInt32, reference: EventHotKeyRef, action: (() -> Void)?)?
     private var isEscapeDown = false
@@ -72,7 +72,7 @@ final class Shortcuts {
 
     @objc private func register() {
         stopRepeating()
-        for (reference, _) in registered.values { UnregisterEventHotKey(reference) }
+        for (reference, _, _) in registered.values { UnregisterEventHotKey(reference) }
         registered = [:]
         problems = []
         let layout = KeyboardLayout()
@@ -97,7 +97,7 @@ final class Shortcuts {
                     "macOS refused the shortcut \(names) (error \(error)). Choose other keys in the config. The other shortcuts work.")
                 continue
             }
-            registered[id] = (reference, group)
+            registered[id] = (reference, code, group)
         }
         onRegister()
     }
@@ -138,18 +138,37 @@ final class Shortcuts {
             escape.action?()
             return
         }
-        guard let bindings = registered[id]?.bindings else { return }
+        guard let (_, code, bindings) = registered[id] else { return }
         let flags = CGEventSource.flagsState(.combinedSessionState).rawValue
         SkarvApp.log.debug("Keys down: \(String(flags, radix: 16), privacy: .public), event: \(String(eventModifiers, radix: 16), privacy: .public)")
         guard let binding = Self.choose(from: bindings, flags: flags) else {
             // The other ctrl key is down, or ctrl was already released.
             SkarvApp.log.info("\(bindings[0].text, privacy: .public) was pressed without the ctrl key it needs")
+            if flags & CGEventFlags.maskControl.rawValue != 0 { passOn(code, bindings[0].shortcut, flags) }
             return
+        }
+        if case .navigate = binding.action, let app = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+            Tmux.client(below: app) != nil
+        {
+            // tmux runs `skarv navigate` when it has no pane left in this direction.
+            return passOn(code, binding.shortcut, flags)
         }
         SkarvApp.log.debug("Shortcut \(binding.text, privacy: .public)")
         perform(binding.action)
         // Without a modifier there is no way to notice that a release was missed, and it would never stop.
         if binding.action.repeats, !binding.shortcut.modifiers.isEmpty { startRepeating(binding, id) }
+    }
+
+    /// Gives a key to the app in front. macOS doesn't take it as a shortcut again, because it goes straight to the app.
+    private func passOn(_ code: UInt32, _ shortcut: Shortcut, _ flags: UInt64) {
+        guard let app = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
+        let source = CGEventSource(stateID: .privateState)
+        for isDown in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: isDown) else { return }
+            // The low bits of `flags` tell the app which ctrl key it was.
+            event.flags = CGEventFlags(rawValue: flags).union(shortcut.modifiers.eventFlags)
+            event.postToPid(app)
+        }
     }
 
     /// The next shortcut can be pressed before the keys of the one before are up.

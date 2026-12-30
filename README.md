@@ -98,6 +98,56 @@ With a mistake in the file, a message says which line is wrong, and the settings
 | resize a window | hold fn + shift and drag, or fn and drag with the right button |
 | cancel a drag | press Escape |
 
+## tmux and nvim
+
+With `navigate`, the same keys go through the splits of nvim, the panes of tmux and the windows of skarv:
+
+```toml
+"lctrl+h" = "navigate west"
+"lctrl+j" = "navigate south"
+"lctrl+k" = "navigate north"
+"lctrl+l" = "navigate east"
+```
+
+In a terminal that runs tmux, skarv passes the key on. tmux goes to the next pane, and calls skarv when there is none. Add this to your `tmux.conf`, below the line that loads your plugins:
+
+```tmux
+%hidden is_vim="ps -o state= -o comm= -t '#{pane_tty}' | grep -iqE '^[^TXZ ]+ +(\\S+/)?g?(view|n?vim|fzf)(diff)?$'"
+bind -n C-h if-shell "$is_vim" { send-keys C-h } { if-shell -F '#{pane_at_left}' { run-shell -b '~/.local/bin/skarv navigate west' } { select-pane -L } }
+bind -n C-j if-shell "$is_vim" { send-keys C-j } { if-shell -F '#{pane_at_bottom}' { run-shell -b '~/.local/bin/skarv navigate south' } { select-pane -D } }
+bind -n C-k if-shell "$is_vim" { send-keys C-k } { if-shell -F '#{pane_at_top}' { run-shell -b '~/.local/bin/skarv navigate north' } { select-pane -U } }
+bind -n C-l if-shell "$is_vim" { send-keys C-l } { if-shell -F '#{pane_at_right}' { run-shell -b '~/.local/bin/skarv navigate east' } { select-pane -R } }
+bind -T copy-mode-vi C-h if-shell -F '#{pane_at_left}' { run-shell -b '~/.local/bin/skarv navigate west' } { select-pane -L }
+bind -T copy-mode-vi C-j if-shell -F '#{pane_at_bottom}' { run-shell -b '~/.local/bin/skarv navigate south' } { select-pane -D }
+bind -T copy-mode-vi C-k if-shell -F '#{pane_at_top}' { run-shell -b '~/.local/bin/skarv navigate north' } { select-pane -U }
+bind -T copy-mode-vi C-l if-shell -F '#{pane_at_right}' { run-shell -b '~/.local/bin/skarv navigate east' } { select-pane -R }
+```
+
+If you use nvim, add this to its config, after your plugins:
+
+```lua
+for key, to in pairs({
+    h = { "left", "-L", "west" },
+    j = { "bottom", "-D", "south" },
+    k = { "top", "-U", "north" },
+    l = { "right", "-R", "east" },
+}) do
+    vim.keymap.set("n", "<C-" .. key .. ">", function()
+        local before = vim.api.nvim_get_current_win()
+        vim.cmd.wincmd(key)
+        local pane = vim.env.TMUX_PANE
+        if vim.api.nvim_get_current_win() ~= before or not pane then return end
+        local skarv = "run-shell -b '~/.local/bin/skarv navigate " .. to[3] .. "'"
+        vim.system({ "tmux", "if-shell", "-F", "-t", pane, "#{pane_at_" .. to[1] .. "}", skarv, "select-pane -t " .. pane .. " " .. to[2] })
+    end)
+end
+```
+
+- **vim-tmux-navigator:** these lines replace its keys, which go back to the first pane after the last one.
+- **What you give up:** outside tmux, these keys always go to another window, so ctrl+l doesn't clear the shell. They still work with right ctrl.
+- **Not included:** tmux on another computer over ssh, nvim outside tmux, and a tmux server with its own socket (`tmux -L`), where the pane on the near side isn't selected.
+- **Terminals with several windows or tabs in one process:** skarv can't tell which of them runs tmux, so all of them get the key. In Ghostty, windows opened with `new = true` have their own process.
+
 ## Commands
 
 Every action in the config is also a command, such as `skarv focus west` or `skarv move to desktop 2`. A command prints nothing when it worked.
@@ -105,6 +155,7 @@ Every action in the config is also a command, such as `skarv focus west` or `ska
 | Command | What it does |
 |---|---|
 | `skarv focus west` | goes to the nearest window in a direction: `west`, `south`, `north` or `east` |
+| `skarv navigate west` | the same, but comes into tmux [at the nearest pane](#tmux-and-nvim) |
 | `skarv warp west` | moves the window beside its neighbor in that direction |
 | `skarv resize west 50` | moves an edge of the window by 50 points |
 | `skarv balance` | gives all windows on the desktop the same space |
@@ -135,7 +186,7 @@ Windows on screen: 1
 ## Known limits
 
 - **Moving a window to another desktop:** if its app has only one window, it moves without switching desktops. If it has more, the screen switches along with the window, because macOS can't move just one of them otherwise.
-- **Left and right ctrl:** a shortcut with only `lctrl` also keeps the same keys with right ctrl from reaching your apps.
+- **Left and right ctrl:** with `lctrl` in a shortcut, the same keys with right ctrl still reach your apps, but don't repeat while you hold them.
 - **Windows with a minimum size:** when there isn't room for all of them, they overlap.
 - **Tabs:** apps with macOS's own tabs, such as Finder and Terminal, haven't been tested enough. A tab may get a place of its own.
 - **Several displays:** each display has its own layout, but this hasn't been tested yet.
