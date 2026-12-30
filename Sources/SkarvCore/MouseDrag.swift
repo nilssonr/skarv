@@ -19,11 +19,7 @@ public enum MouseAction: Sendable {
     /// Nil if the click is for the app. Shift is for trackpads, where dragging with the right button is hard.
     public init?(_ button: MouseButton, fn: Bool, shift: Bool, others: Bool) {
         guard fn, !others else { return nil }
-        switch (button, shift) {
-        case (.left, false): self = .move
-        case (.right, false), (.left, true): self = .resize
-        case (.right, true): return nil
-        }
+        self = button == .right || shift ? .resize : .move
     }
 }
 

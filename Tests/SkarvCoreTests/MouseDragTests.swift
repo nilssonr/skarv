@@ -86,7 +86,7 @@ struct MouseActionTests {
         #expect(MouseAction(.left, fn: true, shift: false, others: false) == .move)
         #expect(MouseAction(.right, fn: true, shift: false, others: false) == .resize)
         #expect(MouseAction(.left, fn: true, shift: true, others: false) == .resize)
-        #expect(MouseAction(.right, fn: true, shift: true, others: false) == nil)
+        #expect(MouseAction(.right, fn: true, shift: true, others: false) == .resize)
         for button in [MouseButton.left, .right] {
             for shift in [false, true] {
                 #expect(MouseAction(button, fn: false, shift: shift, others: false) == nil)
