@@ -2,6 +2,8 @@ name: Tests
 
 on:
   pull_request:
+    # A draft isn't tested, so its first run comes when it is ready.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
@@ -15,6 +17,7 @@ concurrency:
 jobs:
   test:
     name: Build and test
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: xcode-27
     timeout-minutes: 15
     env:
