@@ -62,7 +62,8 @@ public enum SkarvApp {
         })
         let findProblems = {
             var found = [config.loaded.problem].compactMap(\.self) + shortcuts.problems
-            if case .paused(let other) = tiler.state {
+            // Without permission nothing checks whether the other one still runs.
+            if tracker.isRunning, case .paused(let other) = tiler.state {
                 found.append(
                     "\(other) is running, so skarv doesn't arrange windows. Quit \(other), and keep it from starting at login. "
                         + "Or stop skarv with `skarv quit`.")

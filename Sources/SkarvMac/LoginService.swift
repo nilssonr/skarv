@@ -8,13 +8,16 @@ public enum LoginService {
     enum Failure: LocalizedError {
         case notInApp
         case stillRunning
+        case notRestarted(String)
+        /// Only after `quitRunning`.
         case refused(String)
 
         var errorDescription: String? {
             switch self {
             case .notInApp: "this only works with the command inside skarv.app"
             case .stillRunning: "the running skarv didn't quit"
-            case .refused(let reason): "macOS refused it: \(reason)"
+            case .notRestarted(let reason): "can't start the command inside skarv.app: \(reason)"
+            case .refused(let reason): "macOS refused it: \(reason). skarv isn't running now. Open skarv.app to start it"
             }
         }
     }
@@ -61,7 +64,7 @@ public enum LoginService {
         else { throw Failure.notInApp }
         var arguments = ([path] + CommandLine.arguments.dropFirst()).map { strdup($0) } + [nil]
         execv(path, &arguments)
-        throw Failure.refused(String(cString: strerror(errno)))
+        throw Failure.notRestarted(String(cString: strerror(errno)))
     }
 
     /// Waits until macOS stopped the service.
@@ -77,13 +80,20 @@ public enum LoginService {
     }
 
     private static func quitRunning() throws {
-        do {
-            _ = try CommandSocket.send(["quit"])
-        } catch CommandSocket.Failure.notRunning {
-            return
-        }
+        var wasAsked = false
         for _ in 0..<50 {
-            if (try? InstanceLock(at: SkarvApp.folder.appending(path: "lock"))) != nil { return }
+            do {
+                _ = try InstanceLock(at: SkarvApp.folder.appending(path: "lock"))
+                return
+            } catch InstanceLock.Failure.alreadyRunning {}
+            if !wasAsked {
+                do {
+                    _ = try CommandSocket.send(["quit"])
+                    wasAsked = true
+                } catch CommandSocket.Failure.notRunning {
+                    // It is still starting, and doesn't take commands yet.
+                }
+            }
             usleep(100_000)
         }
         throw Failure.stillRunning

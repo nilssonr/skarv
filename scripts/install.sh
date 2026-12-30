@@ -65,8 +65,14 @@ mv "$staged" "$app"
 ln -sfn "$app/Contents/MacOS/skarv" "$link"
 print "Installed skarv $version in $app"
 
-if $was_running; then
-    # Started by macOS if `skarv service install` was used, so that it also comes back after a crash.
-    launchctl kickstart "gui/$UID/$identifier" 2>/dev/null || open -g "$app"
+if launchctl print "gui/$UID/$identifier" &>/dev/null; then
+    # macOS may refuse to start a new executable at login until the service is registered again.
+    if $was_running; then
+        "$app/Contents/MacOS/skarv" service install
+    else
+        print "Run \`skarv service install\` again, or macOS may not start this version at login"
+    fi
+elif $was_running; then
+    open -g "$app"
     print "Restarted skarv"
 fi
