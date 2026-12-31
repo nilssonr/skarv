@@ -19,4 +19,7 @@ public struct DesktopSwitch: Sendable {
     }
 
     public func isSettled(at time: Double) -> Bool { time - last >= Self.settleTime }
+
+    /// When the wait ends, or nil if there is none.
+    public func nextCheck(after time: Double) -> Double? { isSettled(at: time) ? nil : last + Self.settleTime }
 }

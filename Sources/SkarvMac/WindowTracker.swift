@@ -15,6 +15,7 @@ final class WindowTracker {
     private var notPlaced: [WindowID: Int32] = [:]
     private var connections: [AppID: AppConnection] = [:]
     private var timer: Timer?
+    private var pending = PendingCheck()
     /// Only while skarv has full permission.
     var isRunning: Bool { timer != nil }
     /// Called after every comparison, and when skarv gained control of windows.
@@ -106,10 +107,11 @@ final class WindowTracker {
         if timer != nil { compare() }
     }
 
-    /// Compares once more, sooner than the timer would.
-    func compare(after delay: Double) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self, self.timer != nil else { return }
+    /// Compares once more at this system uptime, for when the timer would be too late.
+    func compare(at time: Double) {
+        guard pending.request(at: time) else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, time - ProcessInfo.processInfo.systemUptime)) { [weak self] in
+            guard let self, self.pending.fires(time), self.timer != nil else { return }
             self.compare()
         }
     }

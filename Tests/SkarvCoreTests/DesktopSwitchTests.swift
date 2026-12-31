@@ -18,6 +18,15 @@ struct DesktopSwitchTests {
         #expect(desktop.showing == [1])
     }
 
+    @Test mutating func saysWhenTheWaitEnds() {
+        #expect(desktop.nextCheck(after: 0) == nil)
+        update(showing: 1, at: 1)
+        let end = desktop.nextCheck(after: 1)
+        #expect(end == 1.3)
+        #expect(desktop.nextCheck(after: 1.25) == end)
+        #expect(desktop.nextCheck(after: 1.5) == nil)
+    }
+
     @Test mutating func aSwitchStartsTheWaitAgain() {
         update(showing: 1, at: 0)
         update(showing: 1, windows: [1], at: 1)

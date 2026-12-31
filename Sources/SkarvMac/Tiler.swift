@@ -165,7 +165,7 @@ final class Tiler {
         }
         hiddenSince = Dictionary(uniqueKeysWithValues: hidden.map { ($0, hiddenSince[$0] ?? listedAt) })
         let mustWait = hiddenSince.values.contains { listedAt - $0 < Self.tabChangeTime }
-        if mustWait { tracker.compare(after: Self.tabChangeTime) }
+        if mustWait { tracker.compare(at: ProcessInfo.processInfo.systemUptime + Self.tabChangeTime) }
         return mustWait
     }
 
@@ -600,7 +600,9 @@ final class Tiler {
         let now = ProcessInfo.processInfo.systemUptime
         let known = displays.reduce(into: Set<SpaceID>()) { $0.formUnion($1.all) }
         desktopSwitch.update(showing: Set(displays.map(\.current.id)), known: known, windows: onScreen, at: now)
-        return desktopSwitch.isSettled(at: now)
+        guard let next = desktopSwitch.nextCheck(after: now) else { return true }
+        tracker.compare(at: next)
+        return false
     }
 
     /// Looks for other window managers now. `update` only does it every two seconds.
