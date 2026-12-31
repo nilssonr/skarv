@@ -59,7 +59,9 @@ public struct WindowTable: Sendable {
         recheckStart = recheckStart.filter { listed[$0.key] != nil }
     }
 
-    public mutating func gainedControl(of windows: [WindowID: WindowTraits]) {
+    /// An app can report a new window before it is in the list. Then `readList` gets a new one, or nil if macOS doesn't give it.
+    public mutating func gainedControl(of windows: [WindowID: WindowTraits], readList: () -> [ListedWindow]? = { nil }) {
+        if windows.keys.contains(where: { listed[$0] == nil }), let list = readList() { update(list) }
         for (id, traits) in windows where listed[id] != nil {
             controlled[id] = traits
             failures[id] = nil

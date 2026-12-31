@@ -49,6 +49,42 @@ struct WindowTableTests {
         #expect(table.windowsToAskAbout(at: 6.5).isEmpty)
     }
 
+    @Test mutating func aWindowIsKnownAsSoonAsItsAppReportsIt() {
+        table.update([window(1)])
+        var reads = 0
+        let list = [window(1), window(2), window(3)]
+        table.gainedControl(of: [2: normal, 3: normal]) {
+            reads += 1
+            return list
+        }
+        #expect(reads == 1)
+        #expect(table.controlled == [2: normal, 3: normal])
+        #expect(table.controlledOnScreen.map(\.id) == [2, 3])
+    }
+
+    @Test mutating func readsNoListForAKnownWindow() {
+        table.update([window(1)])
+        var reads = 0
+        table.gainedControl(of: [1: normal]) {
+            reads += 1
+            return []
+        }
+        #expect(reads == 0)
+        #expect(table.controlled == [1: normal])
+    }
+
+    /// The timer finds it later.
+    @Test mutating func aWindowThatMacOSDoesNotListYetIsLeftOut() {
+        table.update([window(1)])
+        let list = [window(1)]
+        table.gainedControl(of: [1: normal, 2: normal]) { list }
+        #expect(table.controlled == [1: normal])
+        // Without a list the windows from before stay.
+        table.gainedControl(of: [2: normal]) { nil }
+        #expect(table.listed.keys.sorted() == [1])
+        #expect(table.controlled == [1: normal])
+    }
+
     @Test mutating func asksLessOftenAfterAWhileButNeverStops() {
         table.update([window(1)])
         let attempts = stride(from: 0.0, to: 3600, by: 0.25).filter { !table.windowsToAskAbout(at: $0).isEmpty }

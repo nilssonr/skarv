@@ -53,14 +53,8 @@ final class WindowTracker {
     }
 
     private func compare() {
-        let now = ProcessInfo.processInfo.systemUptime
-        guard let windows = WindowList.read() else {
-            // Not the same as a list without windows, which would drop every window from the table.
-            SkarvApp.log.error("macOS didn't give the window list")
-            return
-        }
-        table.update(windows.filter { $0.app != getpid() })
-        listedAt = now
+        guard let windows = readList() else { return }
+        table.update(windows)
         let windowsByApp = Dictionary(grouping: table.listed.values, by: \.app)
         for (app, connection) in connections where windowsByApp[app] == nil {
             connection.stop()
@@ -70,6 +64,17 @@ final class WindowTracker {
             connection(to: app).ask(for: wanted, existing: Set(windowsByApp[app, default: []].map(\.id)))
         }
         onUpdate()
+    }
+
+    /// Nil is not the same as a list without windows, which would drop every window from the table.
+    private func readList() -> [ListedWindow]? {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let windows = WindowList.read() else {
+            SkarvApp.log.error("macOS didn't give the window list")
+            return nil
+        }
+        listedAt = now
+        return windows.filter { $0.app != getpid() }
     }
 
     func place(_ places: [WindowID: Rect]) {
@@ -137,7 +142,7 @@ final class WindowTracker {
         switch report {
         case .gainedControl(let windows):
             let before = table.controlled
-            table.gainedControl(of: windows)
+            table.gainedControl(of: windows, readList: readList)
             for id in table.controlled.keys where before[id] == nil { SkarvApp.log.debug("Found window \(id)") }
             onUpdate()
         case .closed(let window):
