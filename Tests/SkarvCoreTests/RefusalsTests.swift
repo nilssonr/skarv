@@ -12,8 +12,8 @@ struct RefusalsTests {
         [id: ListedWindow(id: id, app: 1, appName: "App", frame: frame, isOnScreen: onScreen)]
     }
 
-    private mutating func refuse(_ chosen: Rect, target: Rect? = nil, at time: Double) -> Bool {
-        refusals.refused(1, place: place, chosen: chosen, target: target ?? place, at: time)
+    private mutating func refuse(_ chosen: Rect, by window: WindowID = 1, target: Rect? = nil, at time: Double) -> Bool {
+        refusals.refused(window, place: place, chosen: chosen, target: target ?? place, at: time)
     }
 
     private mutating func confirm(_ listed: [WindowID: ListedWindow], at time: Double) {
@@ -27,6 +27,19 @@ struct RefusalsTests {
         confirm(listed(1, frame(600)), at: 0.25)
         // Only the width was refused.
         #expect(refusals.sizes == [1: Size(width: 600, height: 0)])
+    }
+
+    @Test mutating func saysWhenTheNextSizeCanBeConfirmed() {
+        #expect(refusals.nextCheck(after: 0) == nil)
+        #expect(!refuse(frame(600), at: 1))
+        #expect(!refuse(frame(600), by: 2, at: 1.125))
+        #expect(refusals.nextCheck(after: 1) == 1.25)
+        #expect(refusals.nextCheck(after: 1.25) == 1.375)
+        // An overdue one must not ask for a check over and over.
+        #expect(refusals.nextCheck(after: 2) == nil)
+        confirm(listed(1, frame(600)), at: 2)
+        #expect(refusals.sizes[1]?.width == 600)
+        #expect(refusals.nextCheck(after: 1) == nil)
     }
 
     @Test mutating func aSlowAppIsNotMistakenForARefusal() {

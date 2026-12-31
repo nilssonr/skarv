@@ -133,6 +133,7 @@ final class Tiler {
         // A full screen window comes back to its desktop, so it hasn't moved to another one.
         let desktops = spaces.mapValues { $0.subtracting(onFullScreen) }
         refusals.confirm(listed: table.listed, targets: targets, listedAt: tracker.listedAt)
+        confirmRefusalsInTime()
         // A tab that was replaced isn't in `windows`, but the layout still needs its size for the new one.
         let shown = Set(windows.map(\.id))
         layout.minimums = layout.minimums.filter { !shown.contains($0.key) && layout.windows.contains($0.key) }
@@ -564,7 +565,12 @@ final class Tiler {
         }
         guard state == .arranging else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        if refusals.refused(window, place: place, chosen: chosen, target: targets[window], at: now) { update() }
+        if refusals.refused(window, place: place, chosen: chosen, target: targets[window], at: now) { return update() }
+        confirmRefusalsInTime()
+    }
+
+    private func confirmRefusalsInTime() {
+        if let next = refusals.nextCheck(after: ProcessInfo.processInfo.systemUptime) { tracker.compare(at: next) }
     }
 
     private func neighbor(_ direction: Direction) -> (window: WindowID, target: WindowID)? {

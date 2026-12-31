@@ -75,6 +75,12 @@ public struct Refusals: Sendable {
         hasty.formIntersection(sizes.keys)
     }
 
+    /// When the next refusal can be confirmed, or nil if none waits. One that is overdue, such as that of a hidden window,
+    /// has no time of its own.
+    public func nextCheck(after time: Double) -> Double? {
+        unconfirmed.values.map { $0.since + Self.confirmTime }.filter { $0 > time }.min()
+    }
+
     public mutating func forgetUnconfirmed() { unconfirmed = [:] }
 
     /// Remembers the width or height that is much larger than the place. Gives false if neither is.
