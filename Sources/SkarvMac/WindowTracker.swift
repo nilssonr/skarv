@@ -63,7 +63,12 @@ final class WindowTracker {
         for (app, wanted) in table.windowsToAskAbout(at: ProcessInfo.processInfo.systemUptime) {
             connection(to: app).ask(for: wanted, existing: Set(windowsByApp[app, default: []].map(\.id)))
         }
+        checkArrivals()
         onUpdate()
+    }
+
+    private func checkArrivals() {
+        if let next = table.nextCheck(after: ProcessInfo.processInfo.systemUptime) { compare(at: next) }
     }
 
     /// Nil is not the same as a list without windows, which would drop every window from the table.
@@ -144,6 +149,7 @@ final class WindowTracker {
             let before = table.controlled
             table.gainedControl(of: windows, readList: readList)
             for id in table.controlled.keys where before[id] == nil { SkarvApp.log.debug("Found window \(id)") }
+            checkArrivals()
             onUpdate()
         case .closed(let window):
             onClosed(window)

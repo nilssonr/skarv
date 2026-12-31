@@ -11,6 +11,8 @@ struct WindowTableTests {
             id: id, app: app, appName: "App \(app)", frame: Rect(x: 0, y: 0, width: 100, height: 100), isOnScreen: onScreen)
     }
 
+    private mutating func nextCheck(after time: Double) -> Double? { table.nextCheck(after: time) }
+
     @Test mutating func asksEachAppAboutItsWindowsOnScreen() {
         table.update([window(1), window(2), window(3, app: 2), window(4, onScreen: false)])
         #expect(table.windowsToAskAbout(at: 0) == [1: [1, 2], 2: [3]])
@@ -83,6 +85,29 @@ struct WindowTableTests {
         table.gainedControl(of: [2: normal]) { nil }
         #expect(table.listed.keys.sorted() == [1])
         #expect(table.controlled == [1: normal])
+    }
+
+    @Test mutating func looksAgainSoonUntilAReportedWindowIsOnScreen() {
+        table.update([window(1), window(2, onScreen: false)])
+        #expect(nextCheck(after: 1) == nil)
+        table.gainedControl(of: [1: normal, 2: normal])
+        #expect(nextCheck(after: 1) == 1 + WindowTable.arrivalStep)
+        #expect(nextCheck(after: 2) == 2 + WindowTable.arrivalStep)
+        table.update([window(1), window(2)])
+        #expect(nextCheck(after: 3) == nil)
+        // It was minimized later, which is no arrival.
+        table.update([window(1), window(2, onScreen: false)])
+        table.gainedControl(of: [2: normal])
+        #expect(nextCheck(after: 4) == nil)
+    }
+
+    /// Apps can make windows that they don't show.
+    @Test mutating func givesUpOnAReportedWindowThatStaysHidden() {
+        table.update([window(1, onScreen: false)])
+        table.gainedControl(of: [1: normal])
+        var checks = 0
+        while checks < 100, nextCheck(after: 1) != nil { checks += 1 }
+        #expect(checks == WindowTable.arrivalChecks)
     }
 
     @Test mutating func asksLessOftenAfterAWhileButNeverStops() {

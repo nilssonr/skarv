@@ -44,6 +44,12 @@ public struct WindowTable: Sendable {
     /// When the last question was asked before the window was controlled. An app can take long to answer.
     private var recheckStart: [WindowID: Double] = [:]
 
+    /// Windows that were reported before they were on screen, and how often to look for them again. That takes macOS a few
+    /// hundredths of a second.
+    private var arriving: [WindowID: Int] = [:]
+    static let arrivalStep = 0.02
+    static let arrivalChecks = 5
+
     /// Some apps say what kind of window it is only a moment after it opened.
     private static let recheckTime = 1.25
 
@@ -63,10 +69,17 @@ public struct WindowTable: Sendable {
     public mutating func gainedControl(of windows: [WindowID: WindowTraits], readList: () -> [ListedWindow]? = { nil }) {
         if windows.keys.contains(where: { listed[$0] == nil }), let list = readList() { update(list) }
         for (id, traits) in windows where listed[id] != nil {
+            if controlled[id] == nil { arriving[id] = Self.arrivalChecks }
             controlled[id] = traits
             failures[id] = nil
             retries[id] = nil
         }
+    }
+
+    /// When to look again for a window that was reported but isn't on screen yet. Nil if there is none, or if it takes too long.
+    public mutating func nextCheck(after time: Double) -> Double? {
+        arriving = arriving.filter { listed[$0.key]?.isOnScreen == false && $0.value > 0 }.mapValues { $0 - 1 }
+        return arriving.isEmpty ? nil : time + Self.arrivalStep
     }
 
     /// An app no longer accepts what skarv had for a window, so ask again.
