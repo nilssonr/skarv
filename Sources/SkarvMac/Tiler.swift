@@ -37,24 +37,11 @@ final class Tiler {
     private var heir: (closed: WindowID, target: WindowID)?
     private var hiddenSince: [WindowID: Double] = [:]
     private var lastCheck = -Double.infinity
-    private var showing: Set<SpaceID> = []
-    private var lastSwitch = -Double.infinity
-    /// Sizes that apps refused to go below.
-    private var refusals: [WindowID: Size] = [:]
-    /// Larger frames that apps chose, until it is clear that they stay. A starting app can just be slow.
-    private var unconfirmed: [WindowID: (place: Rect, chosen: Rect, since: Double)] = [:]
-    /// Refusals that were accepted at once during a resize. A slow app can be mistaken for one that refuses, so they are
-    /// asked again at the next resize.
-    private var hasty: Set<WindowID> = []
-    private var lastResize = -Double.infinity
-    private static let resizeTime = 2.0
-    private static let confirmTime = 0.25
-    /// Smaller differences are no limit. A terminal rounds to whole characters, for example.
-    private static let smallestRefusal = 30.0
+    private var desktopSwitch = DesktopSwitch()
+    private var refusals = Refusals()
     /// A move that waits until the app says which of its windows are open.
     private var waitingMove: (id: UUID, window: ListedWindow, desktop: Int, done: (String?) -> Void)?
     private static let answerTime = 0.5
-    private static let settleTime = 0.3
     private static let tabChangeTime = 0.05
 
     private let drag: WindowDrag
@@ -145,19 +132,13 @@ final class Tiler {
         let windows = table.controlledOnScreen.filter { table.controlled[$0.id]!.canBeTiled && !isFloating($0) }
         // A full screen window comes back to its desktop, so it hasn't moved to another one.
         let desktops = spaces.mapValues { $0.subtracting(onFullScreen) }
-        // Also has those of a tab that was just closed.
-        let oldRefusals = refusals
-        confirmRefusals()
+        refusals.confirm(listed: table.listed, targets: targets, listedAt: tracker.listedAt)
         // A tab that was replaced isn't in `windows`, but the layout still needs its size for the new one.
         let shown = Set(windows.map(\.id))
         layout.minimums = layout.minimums.filter { !shown.contains($0.key) && layout.windows.contains($0.key) }
             .merging(minimums(of: windows)) { _, new in new }
         let new = layout.update(screens: screens, windows: windows, spaces: desktops)
-        for (tab, before) in layout.tabsBefore where refusals[tab] == nil {
-            refusals[tab] = oldRefusals[before]
-            if hasty.contains(before) { hasty.insert(tab) }
-        }
-        hasty.formIntersection(refusals.keys)
+        refusals.follow(tabsBefore: layout.tabsBefore)
         let newTargets = layout.frames(for: new, screens: screens)
         followFocus(showing: Set(screens.compactMap(\.desktop)))
         // A window can turn out to be a dialog after it got a place, also when its desktop no longer shows. It
@@ -242,10 +223,10 @@ final class Tiler {
 
     /// The window that gets the border. Nil while skarv is paused, during a desktop switch, and for a full screen window.
     var focusedOnDesktop: WindowID? {
-        guard state == .arranging, !drag.isActive, ProcessInfo.processInfo.systemUptime - lastSwitch >= Self.settleTime,
+        guard state == .arranging, !drag.isActive, desktopSwitch.isSettled(at: ProcessInfo.processInfo.systemUptime),
             let window = focused, let displays = PrivateMacOS.displaySpaces(),
             // Otherwise a switch has just begun.
-            Set(displays.map(\.current.id)) == self.showing
+            Set(displays.map(\.current.id)) == desktopSwitch.showing
         else { return nil }
         let showing = Set(displays.filter(\.current.isDesktop).map(\.current.id))
         return PrivateMacOS.spaces(of: window).isDisjoint(with: showing) ? nil : window
@@ -277,13 +258,7 @@ final class Tiler {
 
     /// Gives the minimums that belong to the places on screen, and looks up the new ones.
     private func prepareResize(of window: WindowID) -> [WindowID: Size] {
-        let now = ProcessInfo.processInfo.systemUptime
-        // What the app allows can have changed, for example because a sidebar was hidden. It is asked again.
-        if now - lastResize > Self.resizeTime {
-            for id in hasty.union([window]) { refusals[id] = nil }
-            hasty = []
-        }
-        lastResize = now
+        refusals.resizes(window, at: ProcessInfo.processInfo.systemUptime)
         let current = layout.minimums
         layout.minimums = minimums(of: Array(tracker.table.listed.values))
         return current
@@ -338,7 +313,7 @@ final class Tiler {
         if action == .resize {
             guard traits.isResizable, !layout.isZoomed(window) else { return }
             // Every drag asks the app again how small the window can be.
-            lastResize = -.infinity
+            refusals.endResize()
         }
         SkarvApp.log.debug("fn + drag to \(String(describing: action), privacy: .public) started on window \(window), \(self.places[window] == nil ? "without" : "with", privacy: .public) a place")
         let smallest = Size(width: 100, height: 100)
@@ -572,7 +547,7 @@ final class Tiler {
         var result: [WindowID: Size] = [:]
         for window in windows {
             let sizes = [
-                config.minimums.minimum(name: window.appName, bundle: bundle(of: window)), refusals[window.id],
+                config.minimums.minimum(name: window.appName, bundle: bundle(of: window)), refusals.sizes[window.id],
             ].compactMap(\.self)
             if let first = sizes.first { result[window.id] = sizes.dropFirst().reduce(first) { $0.union($1) } }
         }
@@ -583,51 +558,13 @@ final class Tiler {
     private func refused(_ window: WindowID, place: Rect, chosen: Rect) {
         if let mouse, mouse.window == window, places[window] == nil {
             // The next step of the drag uses this, so that the opposite corner stays where it is.
-            if chosen.width - place.width > Self.smallestRefusal { self.mouse!.minimum.width = chosen.width }
-            if chosen.height - place.height > Self.smallestRefusal { self.mouse!.minimum.height = chosen.height }
+            if chosen.width - place.width > Refusals.smallest { self.mouse!.minimum.width = chosen.width }
+            if chosen.height - place.height > Refusals.smallest { self.mouse!.minimum.height = chosen.height }
             return
         }
-        guard state == .arranging, chosen.width - place.width >= 1 || chosen.height - place.height >= 1 else { return }
+        guard state == .arranging else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        // While the user resizes, windows are not new, and edges should stop right away.
-        if now - lastResize <= Self.resizeTime, learn(window, place: place, chosen: chosen) {
-            hasty.insert(window)
-            return update()
-        }
-        if targets[window] == place { unconfirmed[window] = (place, chosen, now) }
-    }
-
-    /// Runs before every layout.
-    private func confirmRefusals() {
-        let listed = tracker.table.listed
-        refusals = refusals.filter { listed[$0.key] != nil }
-        for (id, refusal) in unconfirmed {
-            guard let window = listed[id], targets[id] == refusal.place else {
-                unconfirmed[id] = nil
-                continue
-            }
-            guard tracker.listedAt - refusal.since >= Self.confirmTime, window.isOnScreen else { continue }
-            unconfirmed[id] = nil
-            let (width, height) = (window.frame.width, window.frame.height)
-            guard abs(width - refusal.chosen.width) < 1, abs(height - refusal.chosen.height) < 1 else {
-                // It changed after the answer. If it is still too large, wait until that size stays.
-                if width - refusal.place.width > Self.smallestRefusal || height - refusal.place.height > Self.smallestRefusal {
-                    unconfirmed[id] = (refusal.place, window.frame, tracker.listedAt)
-                }
-                continue
-            }
-            _ = learn(id, place: refusal.place, chosen: refusal.chosen)
-        }
-    }
-
-    /// Remembers the width or height that is much larger than the place. Gives false if neither is.
-    private func learn(_ window: WindowID, place: Rect, chosen: Rect) -> Bool {
-        let size = Size(
-            width: chosen.width - place.width > Self.smallestRefusal ? chosen.width : 0,
-            height: chosen.height - place.height > Self.smallestRefusal ? chosen.height : 0)
-        guard size.width > 0 || size.height > 0 else { return false }
-        refusals[window] = size.union(refusals[window] ?? size)
-        return true
+        if refusals.refused(window, place: place, chosen: chosen, target: targets[window], at: now) { update() }
     }
 
     private func neighbor(_ direction: Direction) -> (window: WindowID, target: WindowID)? {
@@ -659,19 +596,11 @@ final class Tiler {
         return bundles[window.app] ?? ""
     }
 
-    /// While the desktop is changing, and in Mission Control, macOS also lists windows of other desktops, and
-    /// positions are wrong. A change right then would damage a layout.
     private func isSettled(_ displays: [DisplaySpaces], onScreen: [Set<SpaceID>]) -> Bool {
         let now = ProcessInfo.processInfo.systemUptime
-        let showing = Set(displays.map(\.current.id))
-        // System windows can be on spaces that no display lists. They say nothing about a switch.
         let known = displays.reduce(into: Set<SpaceID>()) { $0.formUnion($1.all) }
-        let hasOthers = onScreen.contains { !$0.isDisjoint(with: known) && $0.isDisjoint(with: showing) }
-        if showing != self.showing || hasOthers {
-            self.showing = showing
-            lastSwitch = now
-        }
-        return now - lastSwitch >= Self.settleTime
+        desktopSwitch.update(showing: Set(displays.map(\.current.id)), known: known, windows: onScreen, at: now)
+        return desktopSwitch.isSettled(at: now)
     }
 
     /// Looks for other window managers now. `update` only does it every two seconds.
@@ -687,7 +616,7 @@ final class Tiler {
         movable.windows = []
         places = [:]
         targets = [:]
-        unconfirmed = [:]
+        refusals.forgetUnconfirmed()
         originals = [:]
         tracker.cancelPlaces()
     }
