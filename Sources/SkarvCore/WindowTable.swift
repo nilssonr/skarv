@@ -50,6 +50,10 @@ public struct WindowTable: Sendable {
     static let arrivalStep = 0.02
     static let arrivalChecks = 5
 
+    /// Windows that their app has closed, and when it said so. macOS keeps showing them for a moment while they fade.
+    private var closing: [WindowID: Double] = [:]
+    static let closingTime = 1.0
+
     /// Some apps say what kind of window it is only a moment after it opened.
     private static let recheckTime = 1.25
 
@@ -58,11 +62,35 @@ public struct WindowTable: Sendable {
     /// Takes over a new window list, which goes from front to back.
     public mutating func update(_ windows: [ListedWindow]) {
         listed = Dictionary(windows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        closing = closing.filter { listed[$0.key]?.isOnScreen == true }
+        for id in closing.keys { listed[id]!.isOnScreen = false }
         frontToBack = windows.map(\.id)
         controlled = controlled.filter { listed[$0.key] != nil }
         failures = failures.filter { listed[$0.key] != nil }
         retries = retries.filter { listed[$0.key]?.isOnScreen == true }
         recheckStart = recheckStart.filter { listed[$0.key] != nil }
+    }
+
+    /// An app closed a window that macOS still shows. It counts as no longer on screen from now on. Gives false if that
+    /// changes nothing.
+    public mutating func closes(_ window: WindowID, at time: Double) -> Bool {
+        guard listed[window]?.isOnScreen == true else { return false }
+        listed[window]!.isOnScreen = false
+        closing[window] = time
+        return true
+    }
+
+    /// Call this before an update. A window that is still on screen after a while wasn't closed.
+    public mutating func endClosing(at time: Double) {
+        closing = closing.filter { time - $0.value < Self.closingTime }
+    }
+
+    public func isClosing(_ window: WindowID) -> Bool { closing[window] != nil }
+
+    /// True if another tab may take over the place of a window that is closing. macOS doesn't tell which windows are tabs.
+    public func isClosingTab(_ id: WindowID) -> Bool {
+        guard isClosing(id), let window = listed[id] else { return false }
+        return listed.values.contains { $0.isAnotherTab(of: window) && !$0.isOnScreen && !isClosing($0.id) }
     }
 
     /// An app can report a new window before it is in the list. Then `readList` gets a new one, or nil if macOS doesn't give it.
