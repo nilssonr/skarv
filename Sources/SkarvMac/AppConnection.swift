@@ -8,6 +8,8 @@ final class AppConnection: Thread, @unchecked Sendable {
     enum Report: Sendable {
         case gainedControl([WindowID: WindowTraits])
         case lostControl(WindowID)
+        /// The app closed a window. macOS can still show it for a moment.
+        case closing(WindowID)
         /// An answer to `askIfClosed`. Nothing is reported if the window is only minimized or hidden.
         case closed(WindowID)
         /// An answer to `askForNames`: the windows the app names. It leaves out closed windows, and often those on
@@ -48,6 +50,8 @@ final class AppConnection: Thread, @unchecked Sendable {
     private var elements: [WindowID: AXUIElement] = [:]
     private var element: AXUIElement!
     private var observer: AXObserver?
+    /// The elements that report when their window is closed.
+    private var watched: [WindowID: AXUIElement] = [:]
     private var source: CFRunLoopSource!
     private var mustTryAgain = false
     /// How often a window that can't be moved yet was tried.
@@ -293,6 +297,7 @@ final class AppConnection: Thread, @unchecked Sendable {
         guard let request = shared.withLock({ $0.request.take() }) else { return }
         observeNewWindows()
         elements = elements.filter { request.existing.contains($0.key) }
+        watched = watched.filter { request.existing.contains($0.key) }
         attempts = attempts.filter { request.existing.contains($0.key) }
 
         var missing = request.wanted.subtracting(elements.keys)
@@ -309,6 +314,7 @@ final class AppConnection: Thread, @unchecked Sendable {
             switch elements[id]!.traits() {
             case .success(let traits):
                 gained[id] = traits
+                watch(id)
             case .failure(let error):
                 // Ask for the element again next time, because this one may be out of date. A busy app says
                 // nothing about that, and it may not name the window again.
@@ -343,8 +349,13 @@ final class AppConnection: Thread, @unchecked Sendable {
         var new: AXObserver?
         let created = AXObserverCreate(
             app,
-            { _, window, _, context in
-                Unmanaged<AppConnection>.fromOpaque(context!).takeUnretainedValue().windowOpened(window)
+            { _, window, event, context in
+                let connection = Unmanaged<AppConnection>.fromOpaque(context!).takeUnretainedValue()
+                if event as String == kAXWindowCreatedNotification {
+                    connection.windowOpened(window)
+                } else {
+                    connection.elementDestroyed(window)
+                }
             }, &new)
         guard created == .success, let new else { return }
         let context = Unmanaged.passUnretained(self).toOpaque()
@@ -359,7 +370,29 @@ final class AppConnection: Thread, @unchecked Sendable {
         guard let id = try? PrivateMacOS.windowNumber(of: window) else { return }
         guard case .success(let traits) = window.traits() else { return }
         elements[id] = window
+        watch(id)
         report(.gainedControl([id: traits]))
+    }
+
+    /// If this fails, it is tried again with the next request. Without it, the comparison with the window list finds out
+    /// that the window is gone.
+    private func watch(_ id: WindowID) {
+        guard let observer, let window = elements[id], watched[id].map({ CFEqual($0, window) }) != true else { return }
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        let added = AXObserverAddNotification(observer, window, kAXUIElementDestroyedNotification as CFString, context)
+        if added == .success || added == .notificationAlreadyRegistered { watched[id] = window }
+    }
+
+    private func elementDestroyed(_ element: AXUIElement) {
+        guard let id = watched.first(where: { CFEqual($0.value, element) })?.key else { return }
+        watched[id] = nil
+        // An app can replace the element of a window that stays open. Then it still names the window.
+        guard case .success(let found) = readWindows() else { return }
+        if let new = found[id] {
+            elements[id] = new
+            return watch(id)
+        }
+        report(.closing(id))
     }
 }
 

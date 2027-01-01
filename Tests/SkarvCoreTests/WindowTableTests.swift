@@ -135,4 +135,66 @@ struct WindowTableTests {
         table.gainedControl(of: [2: normal])
         #expect(Set(table.controlled.keys) == [1])
     }
+
+    private mutating func closes(_ window: WindowID, at time: Double = 0) -> Bool { table.closes(window, at: time) }
+
+    @Test mutating func aClosingWindowIsNoLongerOnScreen() {
+        table.update([window(1), window(2)])
+        table.gainedControl(of: [1: normal, 2: normal])
+        #expect(closes(1))
+        #expect(table.controlledOnScreen.map(\.id) == [2])
+        // macOS still shows it while it fades.
+        table.update([window(1), window(2)])
+        #expect(table.controlledOnScreen.map(\.id) == [2])
+        #expect(table.listed[1]?.isOnScreen == false)
+        #expect(table.isClosing(1))
+        table.update([window(2)])
+        #expect(!table.isClosing(1))
+    }
+
+    /// Nothing changes for these, so there is nothing to arrange.
+    @Test mutating func ignoresAClosingWindowThatIsNotOnScreen() {
+        table.update([window(1, onScreen: false)])
+        #expect(!closes(1))
+        #expect(!closes(2))
+        #expect(!table.isClosing(1) && !table.isClosing(2))
+    }
+
+    /// The app was wrong. An open window must not stay out of the layout.
+    @Test mutating func aWindowThatStaysOnScreenIsBackAfterAWhile() {
+        table.update([window(1)])
+        table.gainedControl(of: [1: normal])
+        #expect(closes(1, at: 10))
+        table.endClosing(at: 10 + WindowTable.closingTime - 0.01)
+        table.update([window(1)])
+        #expect(table.controlledOnScreen.isEmpty)
+        table.endClosing(at: 10 + WindowTable.closingTime)
+        table.update([window(1)])
+        #expect(table.controlledOnScreen.map(\.id) == [1])
+    }
+
+    /// An app can keep a closed window and show it again.
+    @Test mutating func aClosedWindowCanComeBackRightAfterItWasGone() {
+        table.update([window(1)])
+        table.gainedControl(of: [1: normal])
+        #expect(closes(1))
+        table.update([window(1, onScreen: false)])
+        #expect(!table.isClosing(1))
+        table.update([window(1)])
+        #expect(table.controlledOnScreen.map(\.id) == [1])
+    }
+
+    @Test mutating func aClosingTabHasAHiddenWindowInTheSamePlace() {
+        table.update([window(1), window(2, onScreen: false), window(3, app: 2)])
+        #expect(closes(1))
+        #expect(closes(3))
+        #expect(table.isClosingTab(1))
+        #expect(!table.isClosingTab(3))
+        // Two windows that close together aren't each other's next tab.
+        table.update([window(4), window(5)])
+        #expect(closes(4))
+        #expect(closes(5))
+        #expect(!table.isClosingTab(4) && !table.isClosingTab(5))
+        #expect(!table.isClosingTab(6))
+    }
 }

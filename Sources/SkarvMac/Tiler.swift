@@ -43,6 +43,8 @@ final class Tiler {
     private var waitingMove: (id: UUID, window: ListedWindow, desktop: Int, done: (String?) -> Void)?
     private static let answerTime = 0.5
     private static let tabChangeTime = 0.05
+    /// Apps say that a tab is closed up to 0.08 s before the next one shows.
+    private static let closingTabTime = 0.12
 
     private let drag: WindowDrag
 
@@ -162,10 +164,13 @@ final class Tiler {
         let listedAt = tracker.listedAt
         let hidden = places.keys.filter { id in
             guard let window = tracker.table.listed[id] else { return true }
+            if tracker.table.isClosing(id) { return tracker.table.isClosingTab(id) }
             return !window.isOnScreen && spaces[id]?.isEmpty == true
         }
         hiddenSince = Dictionary(uniqueKeysWithValues: hidden.map { ($0, hiddenSince[$0] ?? listedAt) })
-        let mustWait = hiddenSince.values.contains { listedAt - $0 < Self.tabChangeTime }
+        let mustWait = hiddenSince.contains { id, since in
+            listedAt - since < (tracker.table.isClosing(id) ? Self.closingTabTime : Self.tabChangeTime)
+        }
         if mustWait { tracker.compare(at: ProcessInfo.processInfo.systemUptime + Self.tabChangeTime) }
         return mustWait
     }

@@ -54,6 +54,7 @@ final class WindowTracker {
 
     private func compare() {
         guard let windows = readList() else { return }
+        table.endClosing(at: listedAt)
         table.update(windows)
         let windowsByApp = Dictionary(grouping: table.listed.values, by: \.app)
         for (app, connection) in connections where windowsByApp[app] == nil {
@@ -151,6 +152,10 @@ final class WindowTracker {
             for id in table.controlled.keys where before[id] == nil { SkarvApp.log.debug("Found window \(id)") }
             checkArrivals()
             onUpdate()
+        case .closing(let window):
+            guard table.closes(window, at: ProcessInfo.processInfo.systemUptime) else { return }
+            SkarvApp.log.debug("Window \(window) is closing")
+            compare()
         case .closed(let window):
             onClosed(window)
         case .named(let windows):
