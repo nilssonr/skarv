@@ -15,6 +15,7 @@ final class WindowTracker {
     private var notPlaced: [WindowID: Int32] = [:]
     private var connections: [AppID: AppConnection] = [:]
     private var timer: Timer?
+    private var pending = PendingCheck()
     /// Only while skarv has full permission.
     var isRunning: Bool { timer != nil }
     /// Called after every comparison, and when skarv gained control of windows.
@@ -52,14 +53,8 @@ final class WindowTracker {
     }
 
     private func compare() {
-        let now = ProcessInfo.processInfo.systemUptime
-        guard let windows = WindowList.read() else {
-            // Not the same as a list without windows, which would drop every window from the table.
-            SkarvApp.log.error("macOS didn't give the window list")
-            return
-        }
-        table.update(windows.filter { $0.app != getpid() })
-        listedAt = now
+        guard let windows = readList() else { return }
+        table.update(windows)
         let windowsByApp = Dictionary(grouping: table.listed.values, by: \.app)
         for (app, connection) in connections where windowsByApp[app] == nil {
             connection.stop()
@@ -68,7 +63,23 @@ final class WindowTracker {
         for (app, wanted) in table.windowsToAskAbout(at: ProcessInfo.processInfo.systemUptime) {
             connection(to: app).ask(for: wanted, existing: Set(windowsByApp[app, default: []].map(\.id)))
         }
+        checkArrivals()
         onUpdate()
+    }
+
+    private func checkArrivals() {
+        if let next = table.nextCheck(after: ProcessInfo.processInfo.systemUptime) { compare(at: next) }
+    }
+
+    /// Nil is not the same as a list without windows, which would drop every window from the table.
+    private func readList() -> [ListedWindow]? {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let windows = WindowList.read() else {
+            SkarvApp.log.error("macOS didn't give the window list")
+            return nil
+        }
+        listedAt = now
+        return windows.filter { $0.app != getpid() }
     }
 
     func place(_ places: [WindowID: Rect]) {
@@ -106,10 +117,11 @@ final class WindowTracker {
         if timer != nil { compare() }
     }
 
-    /// Compares once more, sooner than the timer would.
-    func compare(after delay: Double) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self, self.timer != nil else { return }
+    /// Compares once more at this system uptime, for when the timer would be too late.
+    func compare(at time: Double) {
+        guard pending.request(at: time) else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, time - ProcessInfo.processInfo.systemUptime)) { [weak self] in
+            guard let self, self.pending.fires(time), self.timer != nil else { return }
             self.compare()
         }
     }
@@ -135,8 +147,9 @@ final class WindowTracker {
         switch report {
         case .gainedControl(let windows):
             let before = table.controlled
-            table.gainedControl(of: windows)
+            table.gainedControl(of: windows, readList: readList)
             for id in table.controlled.keys where before[id] == nil { SkarvApp.log.debug("Found window \(id)") }
+            checkArrivals()
             onUpdate()
         case .closed(let window):
             onClosed(window)
